@@ -41,7 +41,7 @@ the steps below.
 ## Setup
 Needs Python 3.12, Node 22, Docker Desktop, and (optional) Ollama with `qwen2.5:7b-instruct`.
 
-    pip install -r requirements-app.txt pytest matplotlib
+    pip install -r requirements-app.txt pytest matplotlib python-pptx
     pip install torch                        # only to train the sequence models
     cd Dashboard_code/*/frontend && npm ci && cd ../../..
 

@@ -21,3 +21,6 @@ if __name__ == "__main__":
     score = ROOT / "outputs" / "scorecard_bgl.json"
     if not score.exists() or score.stat().st_mtime < (OUT / "meta.json").stat().st_mtime:
         subprocess.run([sys.executable, str(ROOT / "evaluation" / "score_bgl.py")], check=True)
+    early = ROOT / "outputs" / "precursors.json"
+    if not early.exists() or early.stat().st_mtime < (OUT / "meta.json").stat().st_mtime:
+        subprocess.run([sys.executable, str(ROOT / "analysis" / "precursors.py")], check=True, stdout=subprocess.DEVNULL)

@@ -162,6 +162,41 @@ function RackDetector() {
   );
 }
 
+type Precursors = {
+  lead_min: number;
+  warnable: Record<"train" | "test", { failure_moments: number; with_a_log_line_in_the_hour_before: number; share: number }>;
+  detector_warned_among_warnable: { warned: number; of: number };
+  chosen_messages: { family: string; moments: number; lift: number; test_lift: number | null; holds_on_test: boolean; test_examples: { log_id: string; rack: string; minutes_before: number }[] }[];
+  common_messages: { family: string; moments: number; lift: number; test_lift: number | null }[];
+};
+
+function EarlySignals() {
+  const p = useApi<Precursors>("/api/precursors");
+  if (!p) return null;
+  const t = p.warnable.test;
+  const w = p.detector_warned_among_warnable;
+  const holds = p.chosen_messages.filter((m) => m.holds_on_test).length;
+  const table = (title: string, items: Precursors["common_messages"]) => (
+    <div className={`${inner} overflow-x-auto`}>
+      <div className="text-xs font-bold uppercase text-[var(--muted)]">{title}</div>
+      <table className="w-full border-collapse text-left text-xs">
+        <thead className="text-[var(--muted)]"><tr><th className="pr-2">Message</th><th className="px-2">Lift (training)</th><th className="px-2">Lift (unseen)</th></tr></thead>
+        <tbody>{items.map((m) => <tr className="border-t border-[var(--line)]" key={m.family}><td className="py-1 pr-2 font-mono" title={m.family}>{m.family.slice(0, 55)}</td><td className="px-2">{m.lift}</td><td className="px-2">{m.test_lift ?? "not seen"}</td></tr>)}</tbody>
+      </table>
+    </div>
+  );
+  return (
+    <Section title="Why BGL early warning is hard" hint={`what shows up on a rack in the ${p.lead_min} minutes before it fails`}>
+      <div className="text-sm">Only <b>{t.with_a_log_line_in_the_hour_before} of {t.failure_moments}</b> unseen failures ({pct(t.share)}) leave any log line on the failing rack beforehand. The rest cannot be warned from that rack. Of those {w.of}, the rack detector warned <b>{w.warned}</b>.</div>
+      <div className="mt-2 grid gap-2 xl:grid-cols-2">
+        {table(`Messages picked as warning signs (${holds} of ${p.chosen_messages.length} still hold)`, p.chosen_messages)}
+        {table("Most frequent messages seen before failures", p.common_messages)}
+      </div>
+      <div className="mt-1 text-xs text-[var(--muted)]">Lift 1 means the message is as common before a failure as at any other time.</div>
+    </Section>
+  );
+}
+
 type Timing = {
   note: string; limit_s: number; healthy_median_s: number; caught: number; failures: number; holdout_alarms: number;
   board: { detector: string; tp: number; fp: number; holdout_false_alarms: number; how: string }[];
@@ -200,7 +235,7 @@ export function AnomalyDetection({ dataset }: { dataset: DatasetId }) {
   const w = a.early_warning;
   return (
     <>
-    {dataset === "bgl" ? <RackDetector /> : null}
+    {dataset === "bgl" ? <><RackDetector /><EarlySignals /></> : null}
     {dataset === "openstack" ? <BootTiming /> : null}
     <Section title="Anomaly Detection: Log Analysis Agent" hint={`${a.lines.toLocaleString("en-US")} lines · ${a.bucket} windows · full data, not the 2k sample above`}>
       <div className="mb-3 grid gap-3 md:grid-cols-3">

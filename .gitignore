@@ -25,3 +25,4 @@ brag-output*/
 *.log
 !data/fixtures/*.log
 !agents/log_analyst/data/raw/samples/*.log
+LogPulse.pptx

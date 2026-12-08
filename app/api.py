@@ -221,6 +221,15 @@ def bgl_scorecard():
     return dict(card, quiet_examples=quiet[:4])
 
 
+@app.get("/api/precursors")
+def precursors():
+    """what shows up in the hour before BGL failures (analysis/precursors.py)."""
+    r = _metrics(OUT / "precursors.json")
+    if not r:
+        raise HTTPException(404, {"message": "run agents/bgl_stage.py first"})
+    return r
+
+
 @app.get("/api/openstack_timing")
 def openstack_timing():
     r = _metrics(OUT / "openstack_timing.json")

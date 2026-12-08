@@ -10,10 +10,14 @@ screen.
 
 Dashboard: http://127.0.0.1:8000 . Kibana: http://127.0.0.1:5601 .
 
+Slides: `python make_slides.py` after the run writes `LogPulse.pptx` (8 slides) from the same results. Rebuild it after
+any new run.
+
 ## Five-minute path
 1. **Workflow strip.** One box per agent, with what it produced in the last run.
 2. **BGL > Rack Detector.** Every method graded the same way, including random alerts and a plain error-count rule.
    Read out the note under the table, including where our method is no better than the simple rule.
+   Then **Why BGL early warning is hard**: most failures leave nothing on their rack beforehand.
 3. **BGL > Incidents.** Pick an incident that spans many racks and shares one address. Show the evidence graph and the
    cited lines. When the card says the servers alarmed together, do not say which failed first.
 4. **OpenStack > Timing Agent.** Slow VM boot steps, warned while the VM is still booting, compared with error-spike and
