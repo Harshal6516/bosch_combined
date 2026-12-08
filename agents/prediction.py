@@ -1,14 +1,12 @@
 """Prediction Agent: which server is likely to fail in the next few windows, and why.
     python agents/prediction.py            # trains, scores honestly against baselines, writes outputs/risk/*.json
 BGL (real): unit = midplane x hour, all 4.7M lines. Target = an alert burst (>= BURST labelled alerts) in the next K hours.
-Synthetic: unit = service x minute. Target = that service enters failure within the next 15 minutes.
 Features use only what is visible at that moment (log levels, templates, metrics). BGL alert labels are used ONLY as the target.
 Logistic regression on purpose: every feature's push on the score is weight x value, so each forecast explains itself.
 OpenStack: boot-step watchdog, scored on 4 injected failures. HDFS has no usable failures here: trend rule, "not validated".
 """
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -217,81 +215,6 @@ def run_bgl():
                 note="Replayed on the last 20% of BGL, which the model never saw. 'happened' is checked against BGL's own labels.")
 
 
-# ---------------------------------------------------------------- synthetic metrics
-SYN = ["cpu", "mem", "latency_ms", "errors"]
-SYN_NAMES = [(f"{c}_{k}", f"{label} {verb} {{v:+.1f}} (in usual spreads)") for c, label in
-             zip(SYN, ["CPU", "memory", "response time", "error count"]) for k, verb in (("level", "above normal by"), ("slope", "rising by"))]
-SCALE = {"cpu": 5.0, "mem": 2.0, "latency_ms": 30.0, "errors": 1.0}
-
-
-def syn_features(g):
-    cols = []
-    for c in SYN:
-        x = g[c].to_numpy(float)
-        hist = np.stack([np.r_[np.full(60 * k, np.nan), x[:-60 * k]] for k in range(1, 7)])      # same minute, earlier hours
-        r = pd.Series(np.nan_to_num(x - np.nanmedian(hist, 0)) / SCALE[c]).rolling(3, min_periods=1).median()
-        cols += [r.to_numpy(), (r - r.shift(8)).fillna(0).to_numpy()]
-    return np.clip(np.column_stack(cols), -30, 30)
-
-
-def syn_load(seed):
-    sfx = "" if seed == 7 else f"_seed{seed}"
-    p = ROOT / "outputs" / f"synth_metrics{sfx}.parquet"
-    if not p.exists():
-        subprocess.run([sys.executable, str(ROOT / "training" / "synth_metrics.py")] + ([] if seed == 7 else [str(seed)]), check=True,
-                       capture_output=True)
-    out = []
-    for svc, g in pd.read_parquet(p).groupby("service"):
-        g = g.sort_values("ts").reset_index(drop=True)
-        fail = (g.phase == "failure").astype(int)
-        soon = fail[::-1].rolling(15, min_periods=1).max()[::-1].shift(-1).fillna(0)             # failure within next 15 min
-        out.append(dict(seed=seed, svc=svc, g=g, X=syn_features(g), y=soon.values.astype(int), ok=(fail.values == 0) & (g.index >= 60)))
-    return out
-
-
-def run_synth():
-    import warnings
-    warnings.filterwarnings("ignore")
-    sets = {k: [x for s in seeds for x in syn_load(s)] for k, seeds in
-            {"train": [7, 11, 12, 13, 14, 15, 16, 17, 18], "val": [21, 22, 23], "test": [101, 202, 303]}.items()}
-    cat = lambda part: (np.vstack([d["X"][d["ok"]] for d in sets[part]]), np.concatenate([d["y"][d["ok"]] for d in sets[part]]))
-    (Xtr, ytr), (Xv, yv), (Xt, yt) = cat("train"), cat("val"), cat("test")
-    sc, lr = fit(Xtr, ytr)
-    pv, pt = lr.predict_proba(sc.transform(Xv))[:, 1], lr.predict_proba(sc.transform(Xt))[:, 1]
-    thr = best_f1_threshold(yv, pv)
-    persist = lambda part: np.concatenate([d["g"].errors.values[d["ok"]] for d in sets[part]]).astype(float)
-    metrics = dict(unit="service x minute", target="failure within the next 15 minutes", split="different random seeds",
-                   data="SYNTHETIC", base_rate=round(float(yt.mean()), 4), model=scores(yt, pt, thr))
-    metrics["persistence (errors now)"] = scores(yt, persist("test"), best_f1_threshold(yv, persist("val")))
-    total, warned, leads, false_min, forecasts = 0, 0, [], 0, []
-    for d in sets["test"]:
-        p = lr.predict_proba(sc.transform(d["X"]))[:, 1]
-        alarm = pd.Series((p >= thr) & d["ok"]).rolling(2).sum().ge(2).to_numpy()                # two minutes in a row
-        false_min += int((alarm & (d["y"] == 0)).sum())
-        g = d["g"]
-        starts = np.where((g.phase == "failure").values & (g.phase.shift(1) != "failure").values)[0]
-        for i in starts:
-            total += 1
-            hit = np.where(alarm[max(i - 30, 0):i])[0]
-            if not len(hit):
-                continue
-            warned += 1
-            j = max(i - 30, 0) + hit[0]
-            leads.append(int(i - j))
-            if d["seed"] == 101:
-                push = contributions(sc, lr, d["X"][j])
-                svc = d["svc"]
-                forecasts.append(dict(server=svc, at=str(g.ts[j]), probability=round(float(p[j]), 3), tier=tier(p[j], thr, thr / 3),
-                                      why=why_text(SYN_NAMES, push, d["X"][j]), evidence=[], time_to_threshold=None,
-                                      horizon="next 15 minutes", happened=True, happened_after_minutes=int(i - j),
-                                      actions=R.recommend([], driver=R.driver_of([SYN_NAMES[k][0] for k in np.argsort(-push)[:2]]),
-                                                          probability=float(p[j]), level=tier(p[j], thr, thr / 3))))
-    metrics["lead_time"] = dict(failures=total, warned_before=warned, median_minutes=float(np.median(leads)) if leads else None,
-                                false_alarm_minutes_per_hour=round(false_min / (len(sets["test"]) * 35), 2))
-    return dict(dataset="Synthetic", validated=True, threshold=round(thr, 4), metrics=metrics, forecasts=forecasts[:6],
-                note="SYNTHETIC CPU/memory/latency/error data with scripted failures; trained and tested on different random seeds.")
-
-
 # ---------------------------------------------------------------- OpenStack boot-step watchdog
 def run_openstack():
     """alert while a VM is still booting: the 'VM Started' event is overdue (agents/openstack_timing)."""
@@ -339,7 +262,7 @@ def run_trend(name):
 
 
 if __name__ == "__main__":
-    for res in [run_bgl(), run_synth(), run_openstack(), run_trend("HDFS")]:
+    for res in [run_bgl(), run_openstack(), run_trend("HDFS")]:
         json.dump(res, open(OUT / f"{res['dataset']}.json", "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o))
         print(f"\n{res['dataset']}: {len(res['forecasts'])} forecasts, validated={res['validated']}")
         if res["metrics"]:

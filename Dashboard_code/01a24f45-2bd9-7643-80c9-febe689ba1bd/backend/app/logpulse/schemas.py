@@ -46,18 +46,6 @@ class DatasetSummary(BaseModel):
     expectedAnomalyLines: list[int] = Field(default_factory=list)
 
 
-class SyntheticDatasetRequest(BaseModel):
-    scenario: Literal[
-        "openstack_kalaki",
-        "hdfs_session",
-        "bgl_line",
-        "normal_noise",
-        "cpu_memory_latency",
-    ] = "openstack_kalaki"
-    lineCount: int = Field(default=180, ge=40, le=5000)
-    seed: int = 42
-
-
 class ImportDatasetRequest(BaseModel):
     source: Literal["openstack_kalaki", "loghub_hdfs", "loghub_bgl", "ait_openstack"]
     maxLines: int = Field(default=5000, ge=50, le=100000)

@@ -14,7 +14,10 @@ This repository combines four team prototypes. The originals are unchanged.
 | OpenStack VM boot-step timing detector (`agents/openstack_timing`) | `LogPulse` |
 | Elasticsearch `_explain` on Advisor search results | `Bosch_AI_backup` |
 
-`DEMO.md` holds the demo script, the measured results and the honest limits. `LogPulse.pptx` is the five-minute deck.
+`DEMO.md` holds the demo path and the honest limits. Measured results are shown by the dashboard.
+
+No generated datasets are used. The one exception to public data is the lab: CPU, memory and response time measured from our
+own toy service in containers, with faults triggered on purpose, and labelled as such wherever it appears.
 
 ## What is where
 - `agents/`: log analysis, evaluator, correlation, prediction, recommendation, grader, service health, question
@@ -38,7 +41,7 @@ the steps below.
 ## Setup
 Needs Python 3.12, Node 22, Docker Desktop, and (optional) Ollama with `qwen2.5:7b-instruct`.
 
-    pip install -r requirements-app.txt python-pptx playwright pytest matplotlib
+    pip install -r requirements-app.txt pytest matplotlib
     pip install torch                        # only to train the sequence models
     cd Dashboard_code/*/frontend && npm ci && cd ../../..
 

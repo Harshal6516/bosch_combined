@@ -1,4 +1,4 @@
-"""The hand-off Parquet files: names, types and internal consistency. Data is SYNTHETIC (scripts/synth_bgl.py)."""
+"""The hand-off Parquet files: names, types and internal consistency. Data is a slice of the real BGL log."""
 import numpy as np
 import pandas as pd
 import pytest
@@ -7,13 +7,13 @@ pytest.importorskip("pyarrow")
 
 from handoff.contract import read_contract_table, write_contract
 from handoff.data_prep import build_bgl_table
-from scripts.synth_bgl import generate
+from tests.real_slice import write_slice
 
 
 @pytest.fixture(scope="module")
 def contract(tmp_path_factory):
     d = tmp_path_factory.mktemp("c")
-    generate(d / "s.log", days=10, n_racks=8, n_episodes=25, seed=3)
+    write_slice(d / "s.log")
     table, templates, profile = build_bgl_table(d / "s.log", backend="mini")
     out = d / "processed"
     write_contract(table, templates, profile, out)
@@ -55,7 +55,7 @@ def test_logs_file_is_clean(contract):
     logs = pd.read_parquet(D / "logs.parquet")
     assert len(logs) == len(table) and logs["log_id"].is_unique and logs["log_id"].str.startswith("L-").all()
     bad = logs[~logs["parse_ok"]]
-    assert len(bad) >= 3 and bad["template_id"].isna().all() and bad["ts"].isna().all()
+    assert bad["template_id"].isna().all() and bad["ts"].isna().all()
     assert (logs.loc[logs["parse_ok"], "message"].str.len() > 0).all()
     assert logs["ts"].dt.tz is not None
     assert logs["is_repeat"].dtype == bool

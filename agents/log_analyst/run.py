@@ -1,6 +1,5 @@
 """LogPulse Agent 1 command line.
 
-  python run.py synth  --out data/raw/synthetic_bgl.log            # smoke-test data (NOT real)
   python run.py parse  --input data/raw/BGL.log --out data/processed [--max-lines 200000]   # hand-off Parquet files
   python run.py agent1 --input data/raw/samples/OpenStack_2k.log --out outputs/openstack
 """
@@ -47,10 +46,6 @@ def main(argv=None):
         p.add_argument("--scope", default="rack", choices=["rack", "global"],
                        help="episodes per rack (default) or all racks merged; written to profile.json")
 
-    s = sub.add_parser("synth"); s.add_argument("--out", default="data/raw/synthetic_bgl.log")
-    s.add_argument("--days", type=int, default=30); s.add_argument("--racks", type=int, default=16)
-    s.add_argument("--episodes", type=int, default=60)
-
     p = sub.add_parser("parse"); p.add_argument("--input", required=True); p.add_argument("--out", dest="data", default="data/processed")
     common_parse(p); common_episode(p)
     ag = sub.add_parser("agent1"); ag.add_argument("--input", required=True); ag.add_argument("--dataset", default=None)
@@ -59,10 +54,7 @@ def main(argv=None):
 
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    if a.cmd == "synth":
-        from scripts.synth_bgl import generate
-        print(generate(a.out, a.days, a.racks, a.episodes), "lines ->", a.out)
-    elif a.cmd == "parse":
+    if a.cmd == "parse":
         _parse(a)
     elif a.cmd == "agent1":
         from agent1 import run_agent1

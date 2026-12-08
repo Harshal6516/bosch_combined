@@ -38,6 +38,16 @@ def log_agent_events():
         pl.col("alert_time").str.to_datetime().dt.replace_time_zone("UTC"))
 
 
+def compare(rows):
+    """say what the numbers say about the 'serious' alerts against the simplest rule."""
+    a, b = rows["rack detector, serious only"], rows["plain error-count rule"]
+    gap = max(abs(a["precision"] - b["precision"]), abs(a["detected_recall"] - b["detected_recall"]))
+    verdict = "about the same as" if gap <= 0.02 else "better than" if a["precision"] > b["precision"] else "worse than"
+    w = rows["rack detector, watch only"]
+    return (f"'Serious' alerts score {verdict} a plain error-count rule. 'Watch' alerts warn early for "
+            f"{w['early_recall']:.0%} of failures; {w['precision']:.0%} of them are right.")
+
+
 def main():
     w, split = prepare(pl.read_parquet(DATA / "windows_5m_rack.parquet"), Config())
     end = w["ts"].max()
@@ -55,8 +65,7 @@ def main():
                    decisions=json.load(open(OUT / "bgl_detector" / "detection_decisions.json")),
                    lift_vs_random=m["precision_lift_vs_random_time_shifted"],
                    suppressed_load_spikes=len(json.load(open(OUT / "bgl_detector" / "suppressed.json"))),
-                   note="'serious' alerts score about the same as a plain error-count rule; the extra robust-z 'watch' "
-                        "alerts add early warnings but are mostly wrong."),
+                   note=compare(rows)),
               open(OUT / "scorecard_bgl.json", "w"), indent=2, default=str)
     for k, v in rows.items():
         print(f"{k:32} precision {v['precision']}  detected {v['detected_recall']}  early {v['early_recall']}  "

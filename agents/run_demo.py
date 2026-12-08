@@ -135,11 +135,11 @@ def count_eval():
 
 
 def count_corr():
-    return f"{sum(len(load(f'incidents_corr/{d}.json')) for d in ('BGL', 'OpenStack', 'HDFS', 'Synthetic'))} incidents"
+    return f"{sum(len(load(f'incidents_corr/{d}.json')) for d in ('BGL', 'OpenStack', 'HDFS'))} incidents"
 
 
 def count_pred():
-    return f"{sum(len(load(f'risk/{d}.json')['forecasts']) for d in ('BGL', 'OpenStack', 'HDFS', 'Synthetic'))} risk forecasts"
+    return f"{sum(len(load(f'risk/{d}.json')['forecasts']) for d in ('BGL', 'OpenStack', 'HDFS'))} risk forecasts"
 
 
 def count_lab():
@@ -148,8 +148,8 @@ def count_lab():
 
 
 def count_actions():
-    items = [x for d in ("BGL", "Synthetic", "Lab") for x in load(f"risk/{d}.json")["forecasts"]]
-    items += [x for d in ("BGL", "Synthetic") for x in load(f"incidents_corr/{d}.json")]
+    items = [x for d in ("BGL", "OpenStack", "Lab") for x in load(f"risk/{d}.json")["forecasts"]]
+    items += [x for d in ("BGL", "OpenStack", "HDFS") for x in load(f"incidents_corr/{d}.json")]
     return f"{sum(len(x['actions']) for x in items)} actions with reasons"
 
 

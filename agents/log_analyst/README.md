@@ -14,11 +14,7 @@ python -m pytest -q                        # the Drain3 test is skipped if drain
 python run.py parse --input data/raw/BGL.log --max-lines 200000 --out data/processed
 python run.py parse --input data/raw/BGL.log --out data/processed
 
-# 2) Optional smoke test on SYNTHETIC data (proves the install works; contents are not real)
-python run.py synth --out data/raw/synthetic_bgl.log
-python run.py parse --input data/raw/synthetic_bgl.log --out data/processed_synth
-
-# 3) Full schema + JSON/CSV exports + plots for any supported dataset (e.g. OpenStack)
+# 2) Full schema + JSON/CSV exports + plots for any supported dataset (e.g. OpenStack)
 python run.py agent1 --input data/raw/samples/OpenStack_2k.log --out outputs/openstack
 ```
 
@@ -65,7 +61,7 @@ Check `profile.json -> episodes`: tens to a few hundred episodes is healthy; a h
 
 * Verified on the real LogHub 2k samples: all 2000 BGL and 2000 OpenStack lines parse, and level, component and message equal LogHub's own parse.
   BGL template grouping vs LogHub's templates: purity 0.985, completeness 1.0 (built-in MiniDrain).
-* The hand-off pipeline was tested on SYNTHETIC BGL-format data (a 632k-line file ran in about 50 s using about 1.3 GB). **The full real BGL file has NOT been run yet.**
+* The full real BGL file parses (4,747,963 lines) via `agents/bgl_stage.py`.
 * Not run in the build sandbox: the Drain3 backend (`pip install drain3`, then `--backend drain3`) and `api/main.py` (needs `fastapi`).
 * Timestamps: BGL epoch is treated as UTC; OpenStack has no time zone, so UTC is assumed and flagged by `ts_quality="assumed_utc"`.
 * `SEVERE -> ERROR` and `FAILURE -> FATAL` are assumptions; the raw level is always kept in `severity_raw`.

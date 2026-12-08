@@ -36,7 +36,7 @@ llm = Client()
 ELASTIC = os.environ.get("ELASTIC_URL", "http://127.0.0.1:9200")
 KAFKA = os.environ.get("KAFKA_BROKERS", "127.0.0.1:9092")
 VECTOR = os.environ.get("VECTOR_HOST", "127.0.0.1")
-DIST = os.environ.get("DASHBOARD_DIST")                      # built dashboard, served by this app when set
+DIST = os.environ.get("DASHBOARD_DIST") or next((str(p) for p in (ROOT / "Dashboard_code").glob("*/frontend/dist")), None)   # built dashboard
 
 
 def os_call(path, body=None):
@@ -85,7 +85,9 @@ def frame(name):
 
 @app.get("/")
 def page():
-    return FileResponse(Path(DIST) / "index.html" if DIST else ROOT / "app" / "static" / "index.html")
+    if not DIST:
+        raise HTTPException(404, "build the dashboard first: npm run build in Dashboard_code/*/frontend")
+    return FileResponse(Path(DIST) / "index.html")
 
 
 @app.get("/api/summary")
@@ -105,26 +107,6 @@ def lines(dataset: str, file: str, start: int, end: int):
     d = frame(dataset)
     d = d[(d.file == file) & d.lineNumber.between(start - 3, min(end, start + 20) + 3)]
     return [dict(lineNumber=int(r.lineNumber), raw=r.raw) for r in d.itertuples()]
-
-
-@app.get("/api/vm_anomalies")
-def vm_anomalies():
-    p = OUT / "A_agent_openstack-nova-dhcpoff_findings.jsonl"
-    if not p.exists():
-        return {"items": []}
-    rows = [json.loads(l) for l in open(p, encoding="utf-8")]
-    return dict(model="sequence LSTM (early result)", file="openstack-nova-dhcpoff.log", flagged=sum(r["is_anomaly"] for r in rows),
-                total=len(rows), items=[r for r in rows if r["is_anomaly"]][:5])
-
-
-@app.get("/api/early_warning_synthetic")
-def synthetic():
-    p = OUT / "B_synth_iforest_metrics.json"
-    if not p.exists():
-        return {}
-    m = json.load(open(p))
-    return dict(note="SYNTHETIC CPU/memory/latency/error metrics with scripted incidents", f1=m["f1"], precision=m["precision"],
-                recall=m["recall"], incidents=m["incidents"], decoy_false_alarm_minutes=m["false_alarm_min_decoy"])
 
 
 DASH = next((ROOT / "Dashboard_code").glob("*/backend/app/logpulse/milestone.py"), None)
@@ -153,21 +135,25 @@ def models():
     """every teammate's model, with the numbers from THEIR test runs. Different tasks: never rank across rows."""
     rows = []
 
-    def add(owner, model, data, task, path, note):
-        m = _metrics(path)
-        if m:
-            rows.append(dict(owner=owner, model=model, data=data, task=task, precision=m["precision"], recall=m["recall"],
-                             f1=m["f1"], note=note))
+    def add(owner, model, data, task, stem):
+        m = _metrics(OUT / f"{stem}_metrics.json")
+        if not m:
+            return
+        notes = [f"{m['n_pos']:,} abnormal of {m['n']:,} test cases"] if "n_pos" in m and "n" in m else []
+        if rule := _metrics(OUT / f"{stem.replace('A_openstack_seq', 'A_baseline_unseen_pairs')}_metrics.json") if stem.startswith("A_") else None:
+            notes.append(f"a rule with no model scores F1 {rule['f1']:.2f}")
+        seeds = [s["f1"] for n in (1, 2) if (s := _metrics(OUT / f"{stem}_s{n}_metrics.json"))]
+        if seeds:
+            notes.append("other seeds score F1 " + ", ".join(f"{v:.2f}" for v in seeds))
+        rows.append(dict(owner=owner, model=model, data=data, task=task, precision=m["precision"], recall=m["recall"],
+                         f1=m["f1"], note="; ".join(notes)))
 
-    add("A", "LSTM next-event", "OpenStack (Kalaki)", "VM session", OUT / "A_openstack_seq_kalaki_metrics.json",
-        "easy benchmark: a no-model rule scores the same")
-    add("B", "PCA reconstruction", "OpenStack raw", "time window", OUT / "team/B/openstack_pca_metrics.json",
-        "weak: only 10 abnormal windows exist")
-    add("B", "LSTM next-window", "OpenStack raw", "time window", OUT / "team/B/openstack_lstm_metrics.json", "weak: many false alarms")
-    add("C", "LSTM next-event", "HDFS", "block session", OUT / "C_hdfs_lstm_metrics.json", "seed 0; seeds 1-2 score 0.84 / 0.80")
-    add("C", "PCA baseline", "HDFS", "block session", OUT / "C_hdfs_pca_metrics.json", "catches all, more false alarms")
-    add("D", "line classifier", "BGL, all 4.7M lines", "single line", OUT / "D_bgl_line_metrics.json",
-        "misses alert types never seen in training")
+    add("A", "LSTM next-event", "OpenStack (Kalaki)", "VM session", "A_openstack_seq_kalaki")
+    add("B", "PCA reconstruction", "OpenStack raw", "time window", "team/B/openstack_pca")
+    add("B", "LSTM next-window", "OpenStack raw", "time window", "team/B/openstack_lstm")
+    add("C", "LSTM next-event", "HDFS", "block session", "C_hdfs_lstm")
+    add("C", "PCA baseline", "HDFS", "block session", "C_hdfs_pca")
+    add("D", "line classifier", "BGL", "single line", "D_bgl_line")
     return rows
 
 
@@ -196,9 +182,7 @@ def diagnoses():
     """the Evaluator's latest output (python agents/evaluator.py --llm)."""
     p, t = OUT / "diagnoses.jsonl", OUT / "agent_trust.json"
     trust = _metrics(t) or []
-    c, b = _metrics(OUT / "incidents_corr" / "metrics.json"), _metrics(OUT / "risk" / "BGL.json")
-    if c:
-        trust.append(dict(agent="correlation (synthetic check)", skill=round(c["root_cause_correct"] / max(c["incidents"], 1), 2), used=True))
+    b = _metrics(OUT / "risk" / "BGL.json")
     if b:                                                  # same skill measure as the others: PR-AUC above the base rate
         m = b["metrics"]
         s = max(0.0, (m["model"]["pr_auc"] - m["base_rate"]) / (1 - m["base_rate"]))
@@ -206,7 +190,7 @@ def diagnoses():
     return dict(trust=trust, diagnoses=[json.loads(l) for l in open(p, encoding="utf-8")] if p.exists() else [])
 
 
-DS = NAMES + ["Synthetic", "Lab"]
+DS = NAMES + ["Lab"]
 
 
 def _day2(folder, name):
@@ -224,7 +208,7 @@ def incidents(name: str):
         kinds[k] = kinds.get(k, 0) + 1
         if kinds[k] <= 2:
             shown.append(i)
-    return dict(incidents=shown[:8], check=_metrics(OUT / "incidents_corr" / "metrics.json"))
+    return dict(incidents=shown[:8], links=(_metrics(OUT / "incidents_corr" / "metrics.json") or {}).get("dependencies", []))
 
 
 @app.get("/api/bgl_scorecard")

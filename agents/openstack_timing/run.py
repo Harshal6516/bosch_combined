@@ -18,9 +18,9 @@ from openstack_timing.templates import mine_templates  # noqa: E402
 
 RAW = ROOT / "data" / "raw" / "openstack"
 OUT = ROOT / "outputs" / "openstack_timing.json"
-NOTE = ("Real OpenStack logs with 4 injected failures, so these scores rest on very few cases. Limits are learned on "
-        "healthy run A; the gate sizes (6 deviations, 2 s, 25%) were set by hand, and the boot step was singled out "
-        "after looking at the failure run.")
+NOTE = ("Real OpenStack logs with {n} injected failures, so these scores rest on very few cases. Limits are learned on "
+        "healthy run A; the gate sizes ({z:g} deviations, {s:g} s, {rel:.0%}) were set by hand, and the boot step was "
+        "singled out after looking at the failure run.")
 
 
 def lines_of(df, instance, start, end, n=4):
@@ -75,7 +75,7 @@ def run():
     api_q = api.groupby("role").rt.quantile(0.95)
     hr = res[res.role != "test"]
     out = dict(
-        note=NOTE, vms=int(len(L)), healthy_vms=int(len(healthy)), limit_s=round(limit, 1),
+        note=NOTE.format(n=len(labels), z=D.Z_FLOOR, s=D.MIN_EXCESS_S, rel=D.MIN_EXCESS_REL), vms=int(len(L)), healthy_vms=int(len(healthy)), limit_s=round(limit, 1),
         healthy_median_s=round(base["image_to_boot"]["median"], 1), failures=int(len(labels)),
         caught=int((test.labeled_failure & flags[test.index]).sum()), flagged=int(flags[test.index].sum()),
         holdout_alarms=int(flags[L.role == "holdout"].sum()), board=board, alerts=alerts,

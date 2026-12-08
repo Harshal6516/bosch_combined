@@ -28,8 +28,6 @@ def current_scores():
     if m := load("log_agent/BGL.json"):
         s["Log Analysis: BGL alert bursts caught"] = m["evaluation"]["burst_recall"]
         s["Log Analysis: flagged windows with real alerts"] = m["evaluation"]["precision"]
-    if m := load("incidents_corr/metrics.json"):
-        s["Correlation: right root cause (synthetic)"] = m["root_cause_correct"] / max(m["incidents"], 1)
     if m := load("risk/BGL.json"):
         s["Prediction: BGL PR-AUC"] = m["metrics"]["model"]["pr_auc"]
     if m := load("risk/Lab.json"):

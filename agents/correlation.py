@@ -1,5 +1,5 @@
 """Correlation Agent: groups related anomalies into incidents, orders them, and names a root-cause CANDIDATE.
-    python agents/correlation.py            # writes outputs/incidents_corr/<dataset>.json and scores itself on synthetic data
+    python agents/correlation.py            # writes outputs/incidents_corr/<dataset>.json
 Two signals are linked when they are close in time AND share something: the same server or service, a service that calls the
 other (OpenStack request path), the same rack (BGL), the same VM / data block / address, or the same kind of cause.
 This is co-occurrence, not proof of causation. Datasets are never linked to each other.
@@ -21,8 +21,7 @@ import recommend as R  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "outputs" / "incidents_corr"
 OUT.mkdir(parents=True, exist_ok=True)
-# who calls whom (enrichment the logs do not carry): an error in one can surface in the others
-DEPENDS = {frozenset(p) for p in [("nova-api", "nova-scheduler"), ("nova-scheduler", "nova-compute"), ("nova-api", "nova-compute")]}
+DEPENDS = None      # service pairs that call each other, learned from the real logs on first use
 ENTITY = re.compile(r"blk_-?\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:\d{1,3}\.){3}\d{1,3}")
 
 
@@ -39,17 +38,11 @@ def learn_depends(files=None, min_requests=50):
     return {p: n for p, n in pairs.items() if n >= min_requests}
 
 
-def dependency_check():
-    """how much of the synthetic result rests on the hand-written map: score again with only what the logs show."""
+def depends():
     global DEPENDS
-    learned, declared = learn_depends(), DEPENDS
-    DEPENDS = set(learned)
-    try:
-        only_learned, _ = score_synthetic()
-    finally:
-        DEPENDS = declared
-    return dict(learned=[dict(link=" <-> ".join(sorted(p)), requests=n) for p, n in learned.items()],
-                declared_not_in_logs=[" <-> ".join(sorted(p)) for p in declared - set(learned)], learned_only=only_learned)
+    if DEPENDS is None:
+        DEPENDS = set(learn_depends())
+    return DEPENDS
 
 
 def links(a, b):
@@ -59,7 +52,7 @@ def links(a, b):
     out = []
     if a["server"] == b["server"]:
         out.append("same server")
-    elif frozenset((a["service"], b["service"])) in DEPENDS:
+    elif frozenset((a["service"], b["service"])) in depends():
         out.append("one service calls the other")
     elif a["dataset"] == "BGL" and a["server"][:3] == b["server"][:3]:
         out.append("same rack")
@@ -166,23 +159,6 @@ def signals_from(findings, name):
     return out
 
 
-def synth_signals(sfx=""):
-    path = ROOT / "outputs" / f"B_synth_ts{sfx}_findings.jsonl"
-    out = []
-    for line in open(path, encoding="utf-8"):
-        f = json.loads(line)
-        svc = f["unit_id"].split("|")[0]
-        z = [(e["note"].split()[0], float(e["note"].split("=")[1])) for e in f["evidence"] if "|z|=" in e["note"]]
-        level = [v for k, v in z if not k.endswith("_slope")]
-        name = {"cpu": "CPU", "mem": "memory", "latency_ms": "response time", "errors": "errors"}.get(z[0][0].replace("_slope", ""), "a signal")
-        cat = {"CPU": "capacity", "memory": "capacity", "response time": "capacity"}.get(name, "application errors")
-        out.append(dict(dataset="Synthetic", start=pd.Timestamp(f["ts_start"]), end=pd.Timestamp(f["ts_end"]), server=svc, service=svc,
-                        category=cat, entities=set(), strength=max(level, default=0.0),
-                        severity="High" if max(level, default=0) >= 15 else "Medium", lines=[], what=f"Unusual {name} on {svc}",
-                        meaning=f"Unusual {name} on {svc} (synthetic data).", source="B time-series (synthetic)"))
-    return out, pd.Timedelta("15min")
-
-
 def trusted(stem):
     """same gate as the Evaluator: a model that does not beat chance on its own test set adds nothing."""
     return (E.OUT / f"{stem}_findings.jsonl").exists() and E.skill(stem) >= E.MIN_W
@@ -284,42 +260,15 @@ def correlate(signals, gap, dataset):
     return [describe(g, dataset, i) for i, g in enumerate(ranked, 1)]
 
 
-def score_synthetic():
-    """did each scripted incident end up in ONE group, with the true root cause? (4 seeds x 4 incidents)"""
-    rows = []
-    for sfx in ["", "_seed101", "_seed202", "_seed303"]:
-        if not (ROOT / "outputs" / f"B_synth_ts{sfx}_findings.jsonl").exists():
-            continue
-        sig, gap = synth_signals(sfx)
-        incs = correlate(sig, gap, "Synthetic")
-        for truth in json.load(open(ROOT / "outputs" / f"incidents{sfx}.json")):
-            if not truth.get("root_cause"):
-                continue
-            t0 = pd.Timestamp(truth["precursor_start_ts"]) - pd.Timedelta("20min")
-            fs, t1 = pd.Timestamp(truth["failure_start_ts"]), pd.Timestamp(truth["failure_end_ts"])
-            main = [i for i in incs if pd.Timestamp(i["start"]) <= t1 and pd.Timestamp(i["end"]) >= fs]
-            best = max(main, key=lambda i: len(i["timeline"])) if main else None
-            rows.append(dict(seed=sfx or "seed7", incident=truth["id"], groups=len(main), one_group=len(main) == 1,
-                             root_ok=bool(best and best["root_cause"] == truth["root_cause"]),
-                             servers_ok=bool(best and set(truth["services"]) <= set(best["servers"]))))
-    n = len(rows)
-    return dict(data="SYNTHETIC", incidents=n, grouped_into_one=sum(r["one_group"] for r in rows),
-                root_cause_correct=sum(r["root_ok"] for r in rows), all_services_included=sum(r["servers_ok"] for r in rows)), rows
-
-
 if __name__ == "__main__":
-    for name in ("BGL", "OpenStack", "HDFS", "Synthetic"):
-        sig, gap = synth_signals() if name == "Synthetic" else log_signals(name)
+    for name in ("BGL", "OpenStack", "HDFS"):
+        sig, gap = log_signals(name)
         sig += TEAM[name]() if name in TEAM else []
         incs = correlate(sig, gap, name)
         json.dump(incs, open(OUT / f"{name}.json", "w", encoding="utf-8"), default=str)
         by = pd.Series([s["source"] for s in sig]).value_counts().to_dict()
         print(f"{name}: {len(sig)} alarms {by} -> {len(incs)} incidents; {sum(len(i['agents']) > 1 for i in incs)} seen by 2+ agents; "
               f"largest on {max((len(i['servers']) for i in incs), default=0)} server(s)")
-    metrics, rows = score_synthetic()
-    metrics["dependencies"] = dependency_check()
-    json.dump(metrics, open(OUT / "metrics.json", "w"))
-    print("synthetic check:", metrics)
-    for r in rows:
-        if not (r["one_group"] and r["root_ok"]):
-            print("  miss:", r)
+    links_seen = [dict(link=" <-> ".join(sorted(p)), requests=n) for p, n in learn_depends().items()]
+    json.dump(dict(dependencies=links_seen), open(OUT / "metrics.json", "w"))
+    print("service links found in the logs:", links_seen)

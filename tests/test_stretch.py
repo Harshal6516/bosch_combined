@@ -20,12 +20,13 @@ assert P.eta([20] * 6, 40, 0.5) is None and P.eta([30, 28, 26, 24, 22], 40, 0.5)
 # evidence graph: every edge joins two nodes, exactly one root, the cited line hangs off its signal
 def sig(server, minute, lines=()):
     t = pd.Timestamp("2017-05-16 10:00") + pd.Timedelta(minutes=minute)
-    return dict(dataset="Synthetic", start=t, end=t, server=server, service=server, category="application errors", entities=set(),
+    return dict(dataset="OpenStack", start=t, end=t, server=server, service=server, category="application errors", entities=set(),
                 strength=20.0, severity="High", lines=list(lines), what="w", meaning="m", source="x")
 
 
+C.DEPENDS = {frozenset(p) for p in [("nova-api", "nova-scheduler"), ("nova-scheduler", "nova-compute")]}
 g = C.correlate([sig("nova-api", 3), sig("nova-scheduler", 0, [dict(file="f", lineStart=7, text="boom")]), sig("nova-compute", 5)],
-                pd.Timedelta("15min"), "Synthetic")[0]["graph"]
+                pd.Timedelta("15min"), "OpenStack")[0]["graph"]
 ids = {n["id"] for n in g["nodes"]}
 assert all(e["source"] in ids and e["target"] in ids for e in g["edges"])
 roots = [n for n in g["nodes"] if n.get("root")]

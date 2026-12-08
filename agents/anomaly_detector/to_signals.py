@@ -37,7 +37,7 @@ def signals(before=None):
     out = []
     for a, t0, t1 in picked:
         ev = [line[i] for i in a["evidence_log_ids"][:3] if i in line]
-        cat, issue, cause = C.meaning_of([l["text"] for l in ev], "Share of error lines jumped on this rack")
+        cat, issue, cause = C.meaning_of([l["text"] for l in ev], f"Unusual {a['signal'].replace('_', ' ')} on this rack")
         out.append(dict(dataset="BGL", start=t0, end=t1, server=a["service"], service=ev[0]["service"] if ev else "unknown",
                         category=cat, entities={m for l in ev for m in C.ENTITY.findall(l["text"])},
                         strength=float(min(a["score"], 50)), severity="High" if len(a["blast_radius"]) >= 4 else "Medium", lines=ev,

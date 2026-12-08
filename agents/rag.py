@@ -228,12 +228,9 @@ def facts_for(q, selected, es, frame, summary):
     if kind == "metrics" and ds == "OpenStack" and (OUT / "openstack_timing.json").exists():
         return host_metrics(base)
     if kind == "metrics":
-        inc = json.load(open(OUT / "incidents.json")) if (OUT / "incidents.json").exists() else []
-        rows = "; ".join(f"{i['id']} on {i['root_cause']}: {i['scenario'].replace('_', ' ')}" for i in inc if i.get("root_cause"))
         return dict(base, source="no metric data in these logs",
                     answer="I can't tell. These logs contain no CPU, memory or response-time readings, so I will not guess.",
-                    parts=parts(("Real readings test", "The Risk Forecast section has a 'Live lab' with real CPU and memory readings from test containers."),
-                                ("What we do have", "A separate SYNTHETIC test set with made-up readings and planned failures: " + rows if rows else ""),
+                    parts=parts(("Real readings test", "The Risk Forecast 'Lab' tab has CPU and memory readings from our toy service, with faults we triggered."),
                                 ("What to do", "Connect a metrics source (CPU, memory, response time) next to the logs.")))
     if kind == "overview":
         return overview(base, summary)
@@ -276,14 +273,17 @@ def host_metrics(base):
     """CPU, memory and response time as OpenStack itself logs them."""
     r = json.load(open(OUT / "openstack_timing.json", encoding="utf-8"))
     h = r["host"]
-    return dict(base, source="OpenStack timing agent: readings taken from the log messages",
-                answer=f"CPU and memory are not high here. What is slow is the VM boot step, up to "
-                       f"{max(a['observed_s'] for a in r['alerts'])} s against a usual {r['healthy_median_s']} s.",
-                citations=max(r["alerts"], key=lambda a: a["observed_s"])["lines"][:3],
+    above = [name for name, bad, ok in (("CPU", h["vcpu_failure_max"], h["vcpu_healthy_max"]), ("memory", h["ram_failure_max"], h["ram_healthy_max"]),
+                                        ("response time", h["api_p95_failure_s"], h["api_p95_healthy_s"])) if bad > 1.1 * ok]
+    verdict = f"Higher than on healthy runs: {', '.join(above)}." if above else "CPU, memory and response time are no higher than on healthy runs."
+    if r["alerts"]:
+        verdict += f" The VM boot step took up to {max(a['observed_s'] for a in r['alerts'])} s against a usual {r['healthy_median_s']} s."
+    return dict(base, source="OpenStack timing agent: readings taken from the log messages", answer=verdict,
+                citations=max(r["alerts"], key=lambda a: a["observed_s"])["lines"][:3] if r["alerts"] else [],
                 parts=parts(("CPU", f"At most {h['vcpu_failure_max']}% of virtual CPUs in the failure run, {h['vcpu_healthy_max']}% when healthy."),
                             ("Memory", f"At most {h['ram_failure_max']}% of RAM in the failure run, {h['ram_healthy_max']}% when healthy."),
                             ("Response time", f"95% of API calls finished within {h['api_p95_failure_s']} s, {h['api_p95_healthy_s']} s when healthy."),
-                            ("Real CPU and memory faults", "See the Risk Forecast 'Live lab' for leaks and CPU overload we triggered on purpose.")))
+                            ("CPU and memory faults", "The Risk Forecast 'Lab' tab has faults we triggered on our toy service.")))
 
 
 def overview(base, summary):
@@ -306,9 +306,9 @@ def overview(base, summary):
     drift = json.load(open(card, encoding="utf-8")).get("drift") if card.exists() else None
     if drift and drift["drifted"]:
         rows.append(("Watch out", "The newest logs look different from what the BGL model learned: " + "; ".join(drift["reasons"]) + "."))
-    worst = rows[0][1].split("Worst: ")[-1].split(" Highest risk")[0]
+    worst = next((f"{ds}: {text.split('Worst: ')[-1].split(' Highest risk')[0]}" for ds, text in rows if "Worst: " in text), None)
     return dict(base, dataset="all", dataset_reason="a general question, so I looked at all of them", source="all agent results",
-                answer=f"Yes, there are problems. The biggest one in BGL: {worst}",
+                answer=f"Yes, there are problems. The first to look at, in {worst}" if worst else "No problem is flagged in these logs.",
                 citations=cites, parts=parts(*rows, ("Note", "These are old logs, so this is the picture at the end of each file.")))
 
 

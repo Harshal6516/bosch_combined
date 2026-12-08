@@ -1,8 +1,6 @@
 """Evaluator agent (skeleton, deterministic). Reads every agent's findings, weights them by measured skill, fuses ONLY within
 one dataset, delegates localisation (fetch original lines), and writes diagnoses with cited evidence.
-    python agents/evaluator.py            # real findings in outputs/
-    python agents/evaluator.py --fake     # common.fake_findings() (shape check)
-    python agents/evaluator.py --selftest # root-cause hit-rate vs incidents.json (synthetic B)
+    python agents/evaluator.py [--llm]
 No LLM yet: `narrative()` is a rule template. The LLM (free API -> Ollama -> rules) plugs in there and may only restate
 cited evidence; `validate()` rejects any diagnosis citing a line that does not exist.
 """
@@ -19,12 +17,12 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "training"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import OUT, Finding, fake_findings, read_findings  # noqa: E402
+from common import OUT, read_findings  # noqa: E402
 from explain import explain_diagnosis  # noqa: E402
 
 # findings file stem -> metrics name (agent name inside the file can differ from the metrics file)
 REG = {"A_openstack_seq_kalaki": "A_openstack_seq_kalaki", "A_openstack_seq": "A_openstack_seq",
-       "B_openstack_ts": "B_ts_iforest", "B_synth_ts": "B_synth_iforest", "C_hdfs_pca": "C_hdfs_pca", "C_hdfs_lstm": "C_hdfs_lstm", "D_bgl_line": "D_bgl_line"}
+       "B_openstack_ts": "B_ts_iforest", "C_hdfs_pca": "C_hdfs_pca", "C_hdfs_lstm": "C_hdfs_lstm", "D_bgl_line": "D_bgl_line"}
 MIN_W = 0.10          # agents below this skill are shown but never fused (e.g. loghub sequences: ceiling)
 ACTIONS = {"cpu": "scale out compute / evict noisy workloads", "mem": "free memory, check leaks, restart the service if it keeps growing",
            "latency_ms": "add workers or shed load, check DB connection pool", "errors": "inspect service logs, restart if errors persist"}
@@ -41,9 +39,7 @@ def skill(stem):
     return float(max(0.0, ((m.get("pr_auc") or 0) - base) / (1 - base)))
 
 
-def load(fake=False):
-    if fake:
-        return {"fake": (1.0, fake_findings())}
+def load():
     return {s: (skill(s), read_findings(OUT / f"{s}_findings.jsonl")) for s in REG if (OUT / f"{s}_findings.jsonl").exists()}
 
 
@@ -95,20 +91,14 @@ def localise(c):
                 r = r.iloc[0]
                 out.append(dict(file=r.file, line=int(r.line_no), text=r.text[:200], rarity=None, surprise=float(m.group(3))))
         return out
-    if f.file == "synth_metrics":                                   # synthetic window -> synthetic ERROR lines of that service
-        t, svc = table("synth_logs.parquet"), f.unit_id.split("|")[0]
-        if t is None:
-            return []
-        d = t[(t.ts >= f.ts_start) & (t.ts < f.ts_end) & t.comp.str.startswith(COMP.get(svc, "?"))]
-        src = "synth_logs.parquet"
-    elif f.file and f.line_start:                                   # real OpenStack window -> raw line range
+    if f.file and f.line_start:                                   # real OpenStack window -> raw line range
         t = table("openstack_parsed.parquet")
         if t is None:
             return []
         d = t[(t.file == f.file) & t.line_no.between(f.line_start, f.line_end)]
         src = f.file
     else:
-        return []                                                   # sessions (A, C): no raw-line map yet. Do not invent one.
+        return []                                                   # sessions (C): no raw-line map yet. Do not invent one.
     p = table("openstack_parsed.parquet")
     freq = p.tpl.value_counts() if p is not None else pd.Series(dtype=int)
     d = d.assign(r=[1 / np.log2(2 + freq.get(x, 0)) for x in d.tpl]).sort_values("r", ascending=False).head(5)
@@ -157,9 +147,7 @@ def narrative(c, lines):
 def validate(d):
     """every cited line must exist in its source table"""
     for l in d["lines"]:
-        if l["file"] == "synth_logs.parquet":
-            t = table("synth_logs.parquet"); ok = t is not None and (t.line_no == l["line"]).any()
-        elif d["dataset"] == "openstack":
+        if d["dataset"] == "openstack":
             ok = any(t is not None and ((t.file == l["file"]) & (t.line_no == l["line"])).any()
                      for t in (table("openstack_parsed.parquet"), table("session_lines_kalaki.parquet")))
         else:
@@ -187,33 +175,13 @@ def diagnose(agents, top=5):
     return out, cands
 
 
-def selftest(sfx=""):
-    """B synthetic: does the earliest-alarm heuristic name the true root cause of each incident?"""
-    agents = {"B_synth_ts": (1.0, read_findings(OUT / f"B_synth_ts{sfx}_findings.jsonl"))}
-    _, cands = diagnose(agents, 999)
-    inc = json.load(open(OUT / f"incidents{sfx}.json"))
-    hits = {}
-    for i in inc:
-        if not i.get("root_cause"):
-            continue
-        t0, t1 = pd.Timestamp(i["precursor_start_ts"]) - pd.Timedelta("20min"), pd.Timestamp(i["failure_end_ts"])
-        m = [c for c in cands if t0 <= pd.Timestamp(c["findings"][0].ts_start) <= t1 and "root_cause" in c]
-        hits[i["id"]] = (i["root_cause"], collections.Counter(c["root_cause"] for c in m).most_common(1))
-    print(hits)
-    return hits
-
-
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--fake", action="store_true"); ap.add_argument("--selftest", action="store_true"); ap.add_argument("--llm", action="store_true", help="rewrite diagnosis text via llm_client (free API -> Ollama -> rules)")
+    ap = argparse.ArgumentParser(); ap.add_argument("--llm", action="store_true", help="rewrite diagnosis text with the local model")
     a = ap.parse_args()
-    if a.selftest:
-        for sfx in ["", "_seed101", "_seed202", "_seed303"]:
-            print(sfx or "seed7", selftest(sfx))
-        raise SystemExit
-    agents = load(a.fake)
+    agents = load()
     print({s: f"skill={w:.2f} n={len(fs)}" for s, (w, fs) in agents.items()})
     ds, _ = diagnose(agents)
-    if not a.fake:
+    if agents:
         json.dump([dict(agent=s, skill=round(w, 2), used=w >= MIN_W, findings=len(fs)) for s, (w, fs) in agents.items()],
                   open(OUT / "agent_trust.json", "w"))
     if a.llm:

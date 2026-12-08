@@ -321,7 +321,7 @@ type Diag = {
   lines: { file: string; line: number; text: string }[];
 };
 type Trust = { agent: string; skill: number; used: boolean };
-const groups: Record<DatasetId, string[]> = { hdfs: ["hdfs"], openstack: ["openstack", "openstack_synth"], bgl: ["bgl"] };
+const groups: Record<DatasetId, string[]> = { hdfs: ["hdfs"], openstack: ["openstack"], bgl: ["bgl"] };
 
 type Card = {
   ran_at?: string; scores?: { name: string; score: number; baseline: number | null; dropped: boolean }[];
@@ -386,7 +386,7 @@ function BriefCoverage() {
 export function Evaluator({ dataset }: { dataset: DatasetId }) {
   const data = useApi<{ trust: Trust[]; diagnoses: Diag[] }>("/api/diagnoses");
   if (!data) return null;
-  const shown = groups[dataset].flatMap((g) => data.diagnoses.filter((d) => d.dataset === g).slice(0, g === "openstack_synth" ? 3 : 4));
+  const shown = groups[dataset].flatMap((g) => data.diagnoses.filter((d) => d.dataset === g).slice(0, 4));
   return (
     <Section title="Evaluator Agent: diagnoses" hint="first version: weighs agents by test results, never mixes datasets, cites lines">
       <Scorecard />
@@ -402,7 +402,6 @@ export function Evaluator({ dataset }: { dataset: DatasetId }) {
         {shown.map((d, i) => (
           <details className={inner} key={d.dataset + d.unit} open={i === 0}>
             <summary className="cursor-pointer text-sm">
-              {d.dataset === "openstack_synth" ? <b style={{ color: "var(--warn)" }}>SYNTHETIC · </b> : null}
               <b>{d.level} {d.unit}</b> · score {d.score.toFixed(2)} · {d.agents.join(" + ")}
               {d.disagreement ? <b style={{ color: "var(--danger)" }}> · agents disagree</b> : null}
               {d.root_cause ? <> · root cause candidate <b>{d.root_cause}</b></> : null}
@@ -486,7 +485,7 @@ function Pick({ value, options, onPick }: { value: string; options: string[]; on
     <div className="mb-3 flex gap-2">
       {options.map((o) => (
         <button className={`rounded-md border border-[var(--line)] px-3 py-1 text-xs font-bold ${o === value ? "bg-[var(--accent)] text-white" : "bg-[var(--panel)]"}`}
-          key={o} onClick={() => onPick(o)} type="button">{o === "Synthetic" ? "Synthetic scenarios" : o === "Lab" ? "Live lab (real CPU/memory)" : o}</button>
+          key={o} onClick={() => onPick(o)} type="button">{o === "Lab" ? "Lab (our toy service, faults triggered on purpose)" : o}</button>
       ))}
     </div>
   );
@@ -541,10 +540,10 @@ export function RiskForecast({ dataset }: { dataset: DatasetId }) {
   const mine = all.filter((x) => x.dataset === name);
   return (
     <Section title="Risk Forecast: Prediction Agent" hint="which server may fail next, why, and what to do first">
-      <Pick value={name} options={[names[dataset], "Synthetic", "Lab"]} onPick={setSrc} />
+      <Pick value={name} options={[names[dataset], "Lab"]} onPick={setSrc} />
       {r ? (
         <>
-          {m?.eta_errors ? <div className="mb-2 text-xs">Time-to-failure guess, typical error at the moment of the alarm: {Object.entries(m.eta_errors).map(([k, v]) => `${k.replaceAll("_", " ")} ${v.median_error_s ?? "-"} s (${v.alarms} alarms)`).join(" · ")}. Only the memory guess is shown on forecasts: the response-time one is too inaccurate to use. The injected leak grows evenly; real ones may not.</div> : null}
+          {m?.eta_errors ? <div className="mb-2 text-xs">Time-to-failure guess, typical error at the moment of the alarm: {Object.entries(m.eta_errors).map(([k, v]) => `${k.replaceAll("_", " ")} ${v.median_error_s ?? "-"} s (${v.alarms} alarms)`).join(" · ")}. These are faults we triggered on our own toy service.</div> : null}
           <div className={`${inner} mb-2 text-sm`} style={{ borderColor: r.validated ? undefined : "var(--warn)" }}>
             {r.note}
             {m?.logs_only && m.logs_plus_metrics ? <LabCompare a={m.logs_only} b={m.logs_plus_metrics} eta={m.memory_eta_median_error_s} extra={m.extra_tests} /> : m ? (
@@ -658,14 +657,11 @@ function Flow({ chain, edges }: { chain: Incident["chain"]; edges: Incident["edg
 }
 
 export function Incidents({ dataset }: { dataset: DatasetId }) {
-  const [src, setSrc] = useState("");
-  useEffect(() => setSrc(""), [dataset]);
-  const name = src || names[dataset];
-  const d = useApi<{ incidents: Incident[]; check: { incidents: number; root_cause_correct: number; grouped_into_one: number; dependencies?: { learned: { link: string; requests: number }[]; declared_not_in_logs: string[]; learned_only: { incidents: number; root_cause_correct: number; grouped_into_one: number } } } | null }>(`/api/incidents/${name}`);
+  const name = names[dataset];
+  const d = useApi<{ incidents: Incident[]; links: { link: string; requests: number }[] }>(`/api/incidents/${name}`);
   return (
     <Section title="Incidents: Correlation Agent" hint="related alarms grouped; arrows show what followed what, not proven cause">
-      <Pick value={name} options={[names[dataset], "Synthetic"]} onPick={setSrc} />
-      {d?.check && name === "Synthetic" ? <div className="mb-2 text-xs text-[var(--muted)]">Checked on scripted failures: {d.check.grouped_into_one} of {d.check.incidents} grouped correctly, root cause right {d.check.root_cause_correct} of {d.check.incidents}.{d.check.dependencies ? ` Service links found in real logs: ${d.check.dependencies.learned.map((l) => `${l.link} (${l.requests.toLocaleString("en-US")} requests)`).join(", ")}; declared by us, not seen: ${d.check.dependencies.declared_not_in_logs.join(", ")}. With found links only: root cause right ${d.check.dependencies.learned_only.root_cause_correct} of ${d.check.dependencies.learned_only.incidents}, grouped ${d.check.dependencies.learned_only.grouped_into_one}.` : ""}</div> : null}
+      {name === "OpenStack" && d?.links.length ? <div className="mb-2 text-xs text-[var(--muted)]">Service links found in these logs: {d.links.map((l) => `${l.link} (${l.requests.toLocaleString("en-US")} requests)`).join(", ")}.</div> : null}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {(d?.incidents ?? []).slice(0, 5).map((x, i) => (
           <details className={inner} key={x.id} open={i === 0}>
@@ -863,12 +859,12 @@ function RealStory() {
       <StoryCard n={3} title="Incident" agent={s.incident.agent}>
         {i ? <div className="text-sm">{i.summary} <b>Could mean:</b> {i.meaning} <b>Root-cause candidate:</b> {i.root_cause} ({i.root_cause_note}). <b>Found by:</b> {i.agents.join(" + ")}.</div> : <div className="text-sm">{s.incident.missing}</div>}
         {i ? <div className="mt-2"><EvidenceGraph g={i.graph} /></div> : null}
-        {s.incident.agreed.length ? <div className="mt-1 text-xs"><b>Elsewhere this week, {s.incident.agreed.length} incidents were seen by both the Log Analysis Agent and model D</b>, for example: {s.incident.agreed[0]}</div> : null}
+        {s.incident.agreed.length ? <div className="mt-1 text-xs"><b>Elsewhere this week, {s.incident.agreed.length} incidents were seen by two or more agents</b>, for example: {s.incident.agreed[0]}</div> : null}
       </StoryCard>
       <Cascade />
       <StoryCard n={4} title="Risk prediction" agent={s.prediction.agent}>
         <div className="text-sm"><b style={{ color: tierColor[f.tier] }}>{f.tier.toUpperCase()} RISK</b> · chance {Math.round((f.probability ?? 0) * 100)}% of another failure in the {f.horizon}. <b>Why:</b> {f.why.map((w) => w.text).join("; ")}.</div>
-        <div className="mt-1 text-xs" style={{ color: "var(--warn)" }}>Be careful: errors were already loud when this was raised, so it predicts that trouble continues. On BGL, precision is only {(s.prediction.metrics.precision * 100).toFixed(1)}% and High-risk forecasts came true {s.prediction.metrics.came_true_by_tier.High}.</div>
+        <div className="mt-1 text-xs" style={{ color: "var(--warn)" }}>Be careful: on BGL, precision is only {(s.prediction.metrics.precision * 100).toFixed(1)}% and High-risk forecasts came true {s.prediction.metrics.came_true_by_tier.High}.</div>
         <Verdict dataset="BGL" f={f} />
       </StoryCard>
       <StoryCard n={5} title="Recommended action" agent="Recommendation Agent"><Actions actions={f.actions} /></StoryCard>
@@ -942,12 +938,12 @@ function LiveKafka() {
 }
 
 function Cascade() {
-  const d = useApi<{ incidents: Incident[] }>("/api/incidents/Synthetic");
+  const d = useApi<{ incidents: Incident[] }>("/api/incidents/BGL");
   const x = d?.incidents.find((i) => i.chain.length > 1);
   if (!x) return null;
   return (
     <details className={inner}>
-      <summary className="cursor-pointer text-sm"><b style={{ color: "var(--warn)" }}>SYNTHETIC example:</b> one root cause, several services (the real case above involves one server)</summary>
+      <summary className="cursor-pointer text-sm"><b>Another real BGL incident:</b> one fault seen on {x.chain.length} servers</summary>
       <div className="mt-2 text-sm">{x.summary}</div>
       <div className="mt-2"><Flow chain={x.chain} edges={x.edges} /></div>
       <div className="mt-2"><EvidenceGraph g={x.graph} /></div>

@@ -105,14 +105,3 @@ def report(name, y, raw, thr, extra=None):
     json.dump(m, open(OUT / f"{name}_metrics.json", "w"), indent=2)
     print(json.dumps(m, indent=2))
     return m
-
-
-def fake_findings():
-    """Hand-made findings so the Evaluator owner can start before any model is trained."""
-    mk = lambda a, ds, lv, u, s: Finding(a, ds, lv, u, s, s > .5, .5, file="x.log", line_start=10, line_end=20,
-                                         evidence=[{"line": 12, "text": "ERROR boom", "note": "fake"}], model="fake")
-    return [mk("A_openstack_seq", "openstack", "session", "inst-102", .94),
-            mk("A_openstack_seq", "openstack", "session", "inst-105", .32),
-            mk("B_openstack_ts", "openstack", "window", "2017-05-16T00:03", .91),
-            mk("C_hdfs", "hdfs", "session", "blk_1", .88),
-            mk("D_bgl_line", "bgl", "line", "1422", .96)]
