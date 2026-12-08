@@ -11,7 +11,7 @@ screen.
 
 Dashboard: http://127.0.0.1:8000 . Kibana: http://127.0.0.1:5601 .
 
-Slides: `python make_slides.py` after the run writes `LogPulse.pptx` (8 slides) from the same results. Rebuild it after
+Slides: `python make_slides.py` after the run writes `LogPulse.pptx` from the same results. Rebuild it after
 any new run.
 
 ## Five-minute path
