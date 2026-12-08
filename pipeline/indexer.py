@@ -15,7 +15,9 @@ from kafka import KafkaConsumer, KafkaProducer
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agents"))
+import correlation as C  # noqa: E402
 import log_agent as L  # noqa: E402
+from anomaly_detector.to_signals import signals as rack_signals  # noqa: E402
 from llm_client import load_env  # noqa: E402
 
 load_env()
@@ -149,6 +151,12 @@ def main():
                    "category": f["points_to"]["category"], "cause": f["points_to"]["cause"]}
             producer.send("anomaly.findings", doc)
             docs.append((f["id"], doc))
+    for n, s in enumerate(C.openstack_signals() + rack_signals(), 1):      # the two merged detectors, for Kibana
+        doc = {"dataset": s["dataset"], "type": s["source"], "severity": s["severity"], "service": s["service"],
+               "server": s["server"], "reason": s["what"], "category": s["category"], "cause": s["meaning"],
+               "@timestamp": s["start"].isoformat()}
+        producer.send("anomaly.findings", doc)
+        docs.append((f"{s['source']}-{n}", doc))
     producer.flush()
     if docs:
         bulk("findings", docs)

@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 from typing import TypedDict
+from urllib.parse import quote
 
 import pandas as pd
 from langgraph.graph import END, START, StateGraph
@@ -73,11 +74,11 @@ def search(words, ds, es, size=5):
     -> list of hits, or None when Elasticsearch cannot be reached."""
     if not words:
         return []
+    query = {"bool": {"filter": [{"term": {"dataset": ds}}],
+                      "must": {"multi_match": {"query": " ".join(words), "fields": ["content^2", "EventTemplate"], "fuzziness": "AUTO"}},
+                      "should": {"terms": {"severity": BAD, "boost": 2}}}}
     r = es("/logs/_search", {
-        "size": size, "collapse": {"field": "EventTemplate.kw"},
-        "query": {"bool": {"filter": [{"term": {"dataset": ds}}],
-                           "must": {"multi_match": {"query": " ".join(words), "fields": ["content^2", "EventTemplate"], "fuzziness": "AUTO"}},
-                           "should": {"terms": {"severity": BAD, "boost": 2}}}},
+        "size": size, "collapse": {"field": "EventTemplate.kw"}, "query": query,
         "highlight": {"fields": {"content": {"number_of_fragments": 0}}, "pre_tags": [MARK[0]], "post_tags": [MARK[1]]}})
     if r is None:
         return None
@@ -87,8 +88,28 @@ def search(words, ds, es, size=5):
         marked = " ".join(h.get("highlight", {}).get("content", []))
         out.append(dict(file=d["file"], lineStart=d["lineNumber"], lineEnd=d["lineNumber"], severity=d.get("severity"),
                         service=d.get("service"), text=d["content"][:220],
-                        marks=sorted(set(re.findall(MARK[0] + "(.*?)" + MARK[1], marked)))))
+                        marks=sorted(set(re.findall(MARK[0] + "(.*?)" + MARK[1], marked))),
+                        why=why_matched(es, h.get("_id"), query)))
     return out
+
+
+def why_matched(es, doc_id, query):
+    """Elasticsearch's own _explain for one hit: which words earned the score, largest first."""
+    r = es(f"/logs/_explain/{quote(str(doc_id), safe='')}", {"query": query}) if doc_id else None
+    if not r or not r.get("matched"):
+        return None
+    score = {}
+
+    def walk(node):
+        m = re.match(r"weight\((\w+):(\S+) in ", node.get("description", ""))
+        if m:                                                    # one word in one field; keep its best field
+            score[m[2]] = max(score.get(m[2], 0), node["value"])
+        for child in node.get("details", []):
+            walk(child)
+
+    walk(r["explanation"])
+    words = ", ".join(f"'{w}' {v:.1f}" for w, v in sorted(score.items(), key=lambda kv: -kv[1])[:4] if w not in BAD)
+    return f"score {r['explanation']['value']:.1f}; words that counted: {words}" if words else None
 
 
 def with_search(q, ds, res, es, finding=None):

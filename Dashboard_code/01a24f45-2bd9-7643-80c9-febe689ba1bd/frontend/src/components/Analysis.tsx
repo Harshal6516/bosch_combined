@@ -31,7 +31,7 @@ type Analysis = {
 };
 type Tool = { name: string; status: string; documents?: number | null };
 type Model = { owner: string; model: string; data: string; task: string; precision: number; recall: number; f1: number; note: string };
-type Answer = { answer: string; source: string; written_by?: string; dataset: string; dataset_reason: string; parts: { title: string; text: string }[]; citations: Cite[]; path?: string[]; matches?: (Cite & { marks: string[] })[]; searched?: { words: string[]; available: boolean } };
+type Answer = { answer: string; source: string; written_by?: string; dataset: string; dataset_reason: string; parts: { title: string; text: string }[]; citations: Cite[]; path?: string[]; matches?: (Cite & { marks: string[]; why?: string | null })[]; searched?: { words: string[]; available: boolean } };
 
 const names: Record<DatasetId, string> = { hdfs: "HDFS", openstack: "OpenStack", bgl: "BGL" };
 const color = { High: "var(--danger)", Medium: "var(--warn)", Info: "var(--muted)" };
@@ -241,7 +241,7 @@ export function AskLogs({ dataset }: { dataset: DatasetId }) {
             <div className="mt-2">
               <div className="text-xs font-bold uppercase text-[var(--accent)]">Found by Elasticsearch full-text search{r.searched.words.length ? `: ${r.searched.words.join(", ")}` : ""}</div>
               {!r.searched.available ? <div className="text-xs" style={{ color: "var(--warn)" }}>Elasticsearch is not reachable, so no search was done.</div>
-                : r.matches?.length ? r.matches.map((c) => <Line c={c} words={c.marks} key={`${c.file}:${c.lineStart}`} />) : <div className="text-xs">no matching lines</div>}
+                : r.matches?.length ? r.matches.map((c) => <div key={`${c.file}:${c.lineStart}`}><Line c={c} words={c.marks} />{c.why ? <div className="text-xs text-[var(--muted)]">Why it matched (Elasticsearch _explain): {c.why}</div> : null}</div>) : <div className="text-xs">no matching lines</div>}
             </div>
           ) : null}
         </div>
