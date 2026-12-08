@@ -1,6 +1,6 @@
 # Single-machine demo of: Vector -> Kafka -> Elasticsearch (+ Kibana). Ports bound to localhost only, security on.
 #   docker compose --env-file ../.env up -d kafka elasticsearch kibana ; python setup_elastic.py ; docker compose --env-file ../.env up -d vector ; python indexer.py
-name: logpulse
+name: logpulse-combined
 services:
   kafka:
     image: apache/kafka:3.9.0
@@ -61,9 +61,8 @@ services:
       VECTOR_HOST: vector
       OLLAMA_URL: http://host.docker.internal:11434
       LOGPULSE_READER_PASSWORD: ${LOGPULSE_READER_PASSWORD:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      LLM_CHAIN: ollama                   # local model only; nothing leaves this machine
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b-instruct}
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - ../data:/app/data:ro

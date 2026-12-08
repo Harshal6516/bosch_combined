@@ -30,10 +30,13 @@ def scenarios():
     shared = sum(len(i.get("agents", [])) > 1 for d in ("BGL", "OpenStack", "HDFS") for i in load(f"incidents_corr/{d}.json"))
     memory_error = lab["eta_errors"]["memory_leak"]["median_error_s"]
     row = lambda name, status, number, data, section: dict(name=name, status=status, number=number, data=data, section=section)
+    rack = load("scorecard_bgl.json")["rows"]["rack detector, all alerts"]
+    boot = load("openstack_timing.json")
     return [
         row("Errors rising before a failure", "partial",
             f"lab, logs only: warned before {fault(logs, 'slow_dependency')} slow-dependency failures; "
-            f"real BGL forecast is weak (precision {bgl_risk['precision']:.1%})",
+            f"real BGL forecast is weak (precision {bgl_risk['precision']:.1%}); the rack detector warns before "
+            f"{rack['early_recall']:.0%} of real BGL failures and detects {rack['detected_recall']:.0%}",
             "lab container and real BGL", "risk"),
         row("CPU or memory rising before degradation", "covered",
             f"memory leak warned {fault(both, 'memory_leak')} (logs only {fault(logs, 'memory_leak')}), CPU overload "
@@ -44,11 +47,13 @@ def scenarios():
             f"real logs seen by 2+ agents (no root-cause labels to score them)",
             "synthetic scenarios and real logs", "incidents"),
         row("Response-time spike before an outage", "covered",
-            f"warned before {fault(both, 'slow_dependency')} outages, median {lead('slow_dependency')} ahead",
-            "lab container, faults injected", "end-to-end"),
+            f"lab: warned before {fault(both, 'slow_dependency')} outages, median {lead('slow_dependency')} ahead; real OpenStack: "
+            f"{boot['caught']} of {boot['failures']} injected VM failures caught by their slow boot step",
+            "lab container and real OpenStack", "end-to-end"),
         row("Normal spikes versus real anomalies", "partial",
             f"real BGL: {bgl['normal_spike_windows']} volume spikes left quiet, {bgl['normal_spike_windows_with_real_alerts']} of "
-            f"them held real alerts; lab: false alarm in {both['spike_runs_with_false_alarm']} harmless bursts",
+            f"them held real alerts; lab: false alarm in {both['spike_runs_with_false_alarm']} harmless bursts; "
+            f"the BGL rack detector has an explicit load-spike gate",
             "real BGL and lab container", "anomalies"),
     ]
 

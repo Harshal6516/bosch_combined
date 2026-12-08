@@ -1,4 +1,4 @@
-"""Resilient, injection-safe LLM explainer. Chain: Gemini -> OpenRouter -> Groq -> Ollama (local) -> rules. Detection never depends on it.
+"""Resilient, injection-safe LLM explainer. Chain: Ollama (local) -> rules; hosted providers only if LLM_CHAIN names them. Detection never depends on it.
 Keys: Bosch_AI/.env (git-ignored) or env. LLM_CHAIN (order), GEMINI_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY, *_MODEL, OLLAMA_URL, OLLAMA_MODEL; *_URL overrides for tests.
 Resilience : token bucket per provider, retries only on 429/5xx/timeout, exponential backoff + FULL jitter, honours Retry-After,
              per-provider circuit breaker, hard per-call deadline, in-memory response cache (ponytail: restart loses it).
@@ -157,7 +157,7 @@ class Transient(Exception):
 class Client:
     def __init__(self, chain=None, retries=4, base=1.0, cap=8.0, deadline=25.0, timeout=15.0):
         P = providers()
-        self.chain = [P[n] for n in (chain or os.environ.get("LLM_CHAIN", "gemini,openrouter,groq,ollama").split(",")) if n in P]
+        self.chain = [P[n] for n in (chain or os.environ.get("LLM_CHAIN", "ollama").split(",")) if n in P]
         self.retries, self.base, self.cap, self.deadline, self.timeout = retries, base, cap, deadline, timeout
         self.cache, self.log = {}, []
 
