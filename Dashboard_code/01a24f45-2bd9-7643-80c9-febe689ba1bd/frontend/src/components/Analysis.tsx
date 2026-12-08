@@ -491,6 +491,7 @@ type Risk = {
   metrics: null | {
     model: { precision: number; recall: number; pr_auc: number }; base_rate: number | null; came_true_by_tier?: Record<string, string>;
     lead_time: { bursts_started?: number; failures?: number; warned_before: number; median_hours?: number; median_minutes?: number; median_seconds?: number; warned_while_quiet?: number };
+    chosen?: string; variants?: Record<string, Record<"validation" | "test", { pr_auc: number; precision: number; recall: number; alarms: number }>>;
     logs_only?: LabScore; logs_plus_metrics?: LabScore; memory_eta_median_error_s?: number | null; extra_tests?: Extra[]; eta_errors?: Record<string, { alarms: number; median_error_s: number | null }>;
   };
 };
@@ -591,6 +592,19 @@ export function RiskForecast({ dataset }: { dataset: DatasetId }) {
               </div>
             ) : null}
           </div>
+          {m?.variants ? (
+            <div className={`${inner} mb-2 overflow-x-auto`}>
+              <div className="text-xs font-bold uppercase text-[var(--muted)]">Does the rack detector help the forecast? The model is chosen on validation only</div>
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="text-[var(--muted)]"><tr>{["Model inputs", "Validation PR-AUC", "Unseen PR-AUC", "Unseen precision", "Unseen recall", "Alarms"].map((h) => <th className="px-2" key={h}>{h}</th>)}</tr></thead>
+                <tbody>{Object.entries(m.variants).map(([name, v]) => (
+                  <tr className="border-t border-[var(--line)]" key={name} style={{ fontWeight: name === m.chosen ? 700 : 400 }}>
+                    <td className="px-2 py-1">{name}{name === m.chosen ? " (chosen)" : ""}</td><td className="px-2">{v.validation.pr_auc}</td><td className="px-2">{v.test.pr_auc}</td>
+                    <td className="px-2">{(v.test.precision * 100).toFixed(1)}%</td><td className="px-2">{Math.round(v.test.recall * 100)}%</td><td className="px-2">{v.test.alarms.toLocaleString("en-US")}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+          ) : null}
           {mine.length ? <div className="mb-2 text-xs font-bold">Reviewed by a person: {mine.length} · {mine.filter((x) => x.verdict === "confirmed").length} confirmed · {mine.filter((x) => x.verdict === "false_alarm").length} false alarms</div> : null}
           <div className="grid gap-2">
             {r.forecasts.slice(0, 10).map((f, i) => (

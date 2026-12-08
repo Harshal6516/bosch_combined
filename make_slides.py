@@ -139,6 +139,21 @@ def build(path):
                                   f"{len(early['chosen_messages'])} message types looked like warning signs in training; "
                                   f"{holds} still did on unseen data."], 15, INK)
 
+    # does the rack detector help the forecast?
+    metrics = load("risk/BGL.json")["metrics"]
+    if variants := metrics.get("variants"):
+        helped = metrics["chosen"] != "current inputs"
+        s = slide(prs, "Forecast: the rack detector's output helps as a model input" if helped
+                  else "Forecast: the rack detector's output did not help as a model input",
+                  "same target, split and model; chosen on validation only, then reported on unseen data")
+        table(s, 0.6, 1.9, [4.9, 1.8, 1.8, 1.8, 1.8], [["Model inputs", "Validation PR-AUC", "Unseen PR-AUC", "Unseen precision", "Unseen recall"]] +
+              [[n + (" (chosen)" if n == metrics["chosen"] else ""), v["validation"]["pr_auc"], v["test"]["pr_auc"],
+                f"{v['test']['precision']:.1%}", f"{v['test']['recall']:.0%}"] for n, v in variants.items()], 14)
+        text(s, 0.6, 4.6, 12.1, 2.0, [f"Failures are {metrics['base_rate']:.2%} of rack-hours. The chosen model warned before "
+                                      f"{metrics['lead_time']['warned_before']} of {metrics['lead_time']['bursts_started']} failures, "
+                                      f"and {metrics['lead_time']['warned_while_quiet']} while the rack was still silent.",
+                                      "We do not claim to predict BGL failures."], 17)
+
     # 5
     top = next((i for i in incidents if len(i["servers"]) > 1), incidents[0])
     s = slide(prs, f"One fault seen on {len(top['servers'])} racks: one incident, not {len(top['servers'])} alarms",

@@ -30,6 +30,23 @@ t = P.bgl_table(pd.concat([burst, extra], ignore_index=True))
 y = t[t["mid"] == "R00-M0"].set_index("hour").y
 assert [int(y[h]) for h in (136, 137, 138, 139, 140)] == [0, 1, 1, 1, 0], y.loc[135:141]
 
+# NO FUTURE DATA in the detector inputs: changing windows or alerts after hour t changes nothing at or before t
+wins = pd.DataFrame([(r, h * 3600 + m * 300, float(rng.random() * 9), float(rng.random()), 0.0, bool(rng.random() < .3))
+                     for r in ("R00", "R01") for h in range(100, 160) for m in range(12)],
+                    columns=["rack", "epoch", "z_error_ratio", "z_rare_templates", "z_new_templates", "flag"])
+alerts = pd.DataFrame([("R00", 120 * 3600 + 300), ("R01", 131 * 3600), ("R00", 150 * 3600 + 300)], columns=["rack", "epoch"])
+w2 = wins.copy()
+w2.loc[w2.epoch >= 131 * 3600, ["z_error_ratio", "flag"]] = [99.0, True]
+a2 = pd.concat([alerts, pd.DataFrame([("R00", 131 * 3600 + 300)] * 5, columns=alerts.columns)])
+new = [n for n, _ in P.Z_INPUTS + P.SPREAD_INPUTS]
+f1, f2 = P.detector_features(a, wins, alerts), P.detector_features(a, w2, a2)
+upto = lambda f: f[f.hour <= 130].set_index(["hour", "mid"])[new].sort_index()
+pd.testing.assert_frame_equal(upto(f1), upto(f2))
+assert not f1[f1.hour > 131][new].equals(f2[f2.hour > 131][new])
+at = f1.set_index(["hour", "mid"])
+assert at.loc[(120, "R00-M0"), "rack_alerts_24h"] == 1 and at.loc[(130, "R01-M1"), "rack_alerts_24h"] == 1   # alert at the hour end counts
+assert at.z_error.max() <= 50 and (at.racks_flagged >= 0).all()
+
 # explanation is exact: contributions + intercept == the model's logit
 X, yy = rng.normal(size=(200, 3)), rng.integers(0, 2, 200)
 sc, lr = P.fit(X, yy)
@@ -41,6 +58,8 @@ assert levels == sorted(levels)
 
 # outputs: metrics beside baselines, evidence and actions on every forecast, honesty labels
 bgl = json.load(open(ROOT / "outputs/risk/BGL.json", encoding="utf-8"))
+v = bgl["metrics"]["variants"]
+assert bgl["metrics"]["chosen"] == max(v, key=lambda n: v[n]["validation"]["pr_auc"])        # picked on validation only
 assert {"model", "persistence (last hour bad)", "trend (rising)", "while_still_quiet", "came_true_by_tier"} <= set(bgl["metrics"])
 for f in bgl["forecasts"]:
     assert f["why"] and f["actions"] and isinstance(f["happened"], bool)

@@ -101,7 +101,17 @@ BGL_FEATURES = [("bad_now", "{v:,.0f} warnings/errors in the last hour"), ("bad_
                 ("slope", "warnings/errors changed by {v:+,.0f} against 3 hours ago"),
                 ("system_now", "{v:,.0f} warnings/errors across the whole system in the last hour"),
                 ("system_24h", "{v:,.0f} system-wide warnings/errors over 24 hours"), ("quiet_for", "{v:,.0f} hour(s) since this midplane last complained")]
-LOGGED = {"bad_now", "bad_3h", "bad_24h", "fatal_now", "lines_now", "system_now", "system_24h"}
+# what the rack detector (agents/anomaly_detector) adds; the rack is the first three characters of the midplane
+Z_INPUTS = [("z_error", "this rack's error share was {v:.0f} deviations above its last 24 hours"),
+            ("z_rare", "rare messages on this rack were {v:.0f} deviations above its last 24 hours"),
+            ("z_new", "new message types on this rack were {v:.0f} deviations above its last 24 hours")]
+SPREAD_INPUTS = [("rack_alerts_24h", "{v:,.0f} detector alert(s) on this rack in 24 hours"),
+                 ("racks_flagged", "{v:,.0f} other rack(s) flagged in the same hour")]
+LOGGED = {"bad_now", "bad_3h", "bad_24h", "fatal_now", "lines_now", "system_now", "system_24h",
+          *(n for n, _ in Z_INPUTS + SPREAD_INPUTS)}
+VARIANTS = {"current inputs": BGL_FEATURES, "with detector z-scores": BGL_FEATURES + Z_INPUTS,
+            "with rack spread and alert history": BGL_FEATURES + SPREAD_INPUTS,
+            "with all detector inputs": BGL_FEATURES + Z_INPUTS + SPREAD_INPUTS}
 
 
 def read_bgl():
@@ -149,8 +159,59 @@ def bgl_table(df):
     return t.dropna(subset=["y"]).reset_index()
 
 
-def X_of(t):
-    return np.column_stack([np.log1p(t[n].values) if n in LOGGED else t[n].values for n, _ in BGL_FEATURES]).astype(float)
+def detector_features(t, windows, alerts):
+    """add the detector inputs to table t. windows: rack, epoch (window start, s), z_error_ratio, z_rare_templates,
+    z_new_templates, flag. alerts: rack, epoch (the moment the alert could be raised, s).
+    A forecast is made at the END of hour h, so only windows and alerts that finished by then are used."""
+    w = windows.assign(hour=windows.epoch // 3600)
+    per = w.groupby(["rack", "hour"]).agg(z_error=("z_error_ratio", "max"), z_rare=("z_rare_templates", "max"),
+                                          z_new=("z_new_templates", "max"), flagged=("flag", "max"))
+    per[["z_error", "z_rare", "z_new"]] = per[["z_error", "z_rare", "z_new"]].fillna(0).clip(0, 50)
+    per["flagged"] = per.flagged.astype(int)
+    hours = np.arange(t.hour.min(), t.hour.max() + 1)
+    counts = (alerts.assign(hour=(alerts.epoch - 1) // 3600).groupby(["rack", "hour"]).size().unstack("rack")
+              .reindex(hours).fillna(0).rolling(24, min_periods=1).sum())
+    everyone = per.flagged.groupby("hour").sum()
+    out = t.assign(rack=t["mid"].str[:3]).join(per, on=["rack", "hour"])
+    last24 = counts.stack().rename("rack_alerts_24h") if counts.shape[1] else pd.Series(dtype=float, name="rack_alerts_24h")
+    out = out.join(last24.rename_axis(["hour", "rack"]), on=["hour", "rack"])
+    out["racks_flagged"] = out.hour.map(everyone).fillna(0) - out.flagged.fillna(0)
+    new = [n for n, _ in Z_INPUTS + SPREAD_INPUTS]
+    out[new] = out[new].fillna(0)
+    return out.drop(columns=["rack", "flagged"])
+
+
+def detector_inputs(t, cut_hour):
+    """run the rack detector with the same training share as this model, so nothing later than the training cut shapes
+    what counts as 'rare'. -> table with the extra columns, or None when the parsed BGL data is not there."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    data, out = ROOT / "data" / "processed", ROOT / "outputs" / "bgl_detector_forecast"
+    if not (data / "windows_5m_rack.parquet").exists():
+        return None
+    import polars as pl
+
+    from agents.anomaly_detector.config import Config
+    from agents.anomaly_detector.detect import prepare
+    from agents.anomaly_detector.run import run
+
+    windows = pl.read_parquet(data / "windows_5m_rack.parquet")
+    t0, t1 = windows["ts"].min().timestamp(), windows["ts"].max().timestamp()
+    cfg = Config(train_fraction=(cut_hour * 3600 - t0) / (t1 - t0))      # the detector's split lands on the model's cut
+    split = prepare(windows, cfg)[1]
+    assert int(split.timestamp()) <= cut_hour * 3600, "detector learned from later data than the model"
+    result = run({"data_dir": str(data), "out_dir": str(out), "config": cfg})
+    cols = ["rack", "ts", "z_error_ratio", "z_rare_templates", "z_new_templates", "flag"]
+    w = pl.read_parquet(out / "scores.parquet", columns=cols).with_columns(pl.col("ts").dt.epoch("s").alias("epoch"))
+    w = pd.DataFrame({c: w[c].to_numpy() for c in ["rack", "epoch", *cols[2:]]})
+    starts = pd.to_datetime([a["window"]["start"] for a in result["anomalies"]], utc=True)
+    alerts = pd.DataFrame(dict(rack=[a["service"] for a in result["anomalies"]],
+                               epoch=(starts - pd.Timestamp(0, tz="UTC")) // pd.Timedelta("1s") + 60 * cfg.window_min))
+    return detector_features(t, w, alerts)
+
+
+def X_of(t, features=BGL_FEATURES):
+    return np.column_stack([np.log1p(t[n].values) if n in LOGGED else t[n].values for n, _ in features]).astype(float)
 
 
 def run_bgl():
@@ -158,13 +219,24 @@ def run_bgl():
     t = bgl_table(df)
     h0, h1 = t.hour.min(), t.hour.max()
     c1, c2 = h0 + int((h1 - h0) * .6), h0 + int((h1 - h0) * .8)
+    wide = detector_inputs(t, c1)
+    t = t if wide is None else wide
     tr, va, te = t[t.hour < c1 - K], t[(t.hour >= c1) & (t.hour < c2 - K)], t[t.hour >= c2]   # gaps so targets don't leak
-    sc, lr = fit(X_of(tr), tr.y.values)
-    pv, pt = (lr.predict_proba(sc.transform(X_of(x)))[:, 1] for x in (va, te))
-    thr = best_f1_threshold(va.y.values, pv)
-    yt = te.y.values.astype(int)
+    yv, yt = va.y.values.astype(int), te.y.values.astype(int)
+    tried = {}
+    for name, features in VARIANTS.items():
+        if wide is None and features is not BGL_FEATURES:
+            continue
+        sc, lr = fit(X_of(tr, features), tr.y.values)
+        pv, pt = (lr.predict_proba(sc.transform(X_of(x, features)))[:, 1] for x in (va, te))
+        thr = best_f1_threshold(yv, pv)
+        tried[name] = dict(features=features, sc=sc, lr=lr, pv=pv, pt=pt, thr=thr,
+                           validation=scores(yv, pv, thr), test=scores(yt, pt, thr))
+    chosen = max(tried, key=lambda n: tried[n]["validation"]["pr_auc"])        # validation only; test is never used to pick
+    features, sc, lr, pv, pt, thr = (tried[chosen][k] for k in ("features", "sc", "lr", "pv", "pt", "thr"))
     metrics = dict(unit="midplane x hour", target=f">= {BURST} alert lines in the next {K} hours", split="time order 60/20/20",
-                   base_rate=round(float(yt.mean()), 4), model=scores(yt, pt, thr), validation=scores(va.y.values.astype(int), pv, thr))
+                   base_rate=round(float(yt.mean()), 4), model=scores(yt, pt, thr), validation=scores(yv, pv, thr),
+                   chosen=chosen, variants={n: dict(validation=v["validation"], test=v["test"]) for n, v in tried.items()})
     base = {"persistence (last hour bad)": ("bad_now", te.bad_now.values), "trend (rising)": ("slope", te.slope.values)}
     for name, (col, st) in base.items():
         metrics[name] = scores(yt, st.astype(float), best_f1_threshold(va.y.values, va[col].values.astype(float)))
@@ -197,8 +269,8 @@ def run_bgl():
             continue
         seen.add(r.mid)
         row = te.loc[r.Index]
-        x = X_of(te.loc[[r.Index]])[0]
-        why = why_text(BGL_FEATURES, contributions(sc, lr, x), np.array([row[n] for n, _ in BGL_FEATURES], dtype=float))
+        x = X_of(te.loc[[r.Index]], features)[0]
+        why = why_text(features, contributions(sc, lr, x), np.array([row[n] for n, _ in features], dtype=float))
         ev = [dict(file="BGL.log", lineStart=n, lineEnd=n, service=node, severity=lvl, text=msg)
               for h in range(int(r.hour), int(r.hour) - 24, -1) if (r.mid, h) in last for n, node, lvl, msg in [last[(r.mid, h)]]][:3]
         recent = te[(te["mid"] == r.mid) & (te.hour <= r.hour) & (te.hour > r.hour - 6)].sort_values("hour").bad_now.values
