@@ -71,7 +71,7 @@ def audit(request, action, text):
     """one line per human action: who (if a password is in use), what, when."""
     AUDIT.parent.mkdir(exist_ok=True)
     with open(AUDIT, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(dict(at=time.strftime("%Y-%m-%d %H:%M:%S"), user=user_of(request)[0] or "anonymous",
+        fh.write(json.dumps(dict(at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), user=user_of(request)[0] or "anonymous",
                                  action=action, text=str(text)[:200])) + "\n")
 
 
