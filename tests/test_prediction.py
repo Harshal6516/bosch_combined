@@ -44,8 +44,10 @@ bgl = json.load(open(ROOT / "outputs/risk/BGL.json", encoding="utf-8"))
 assert {"model", "persistence (last hour bad)", "trend (rising)", "while_still_quiet", "came_true_by_tier"} <= set(bgl["metrics"])
 for f in bgl["forecasts"]:
     assert f["why"] and f["actions"] and isinstance(f["happened"], bool)
-for name in ("OpenStack", "HDFS"):
-    assert json.load(open(ROOT / f"outputs/risk/{name}.json", encoding="utf-8"))["validated"] is False
+assert json.load(open(ROOT / "outputs/risk/HDFS.json", encoding="utf-8"))["validated"] is False
+boot = json.load(open(ROOT / "outputs/risk/OpenStack.json", encoding="utf-8"))
+assert boot["validated"] and boot["metrics"]["model"]["recall"] == 1.0
+assert all(f["evidence"] and f["actions"] and f["actions"][0]["unknown"] for f in boot["forecasts"])
 acts = R.recommend([dict(text="data TLB error interrupt")], driver="rising errors", probability=.4, level="High")
 assert acts[0]["type"] == "drain node" and acts[0]["urgency"] == "now" and all(x["unknown"] for x in acts)
 print("all prediction tests passed")

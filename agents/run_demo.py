@@ -5,10 +5,12 @@
 -> outputs/workflow.json (steps, counts, seconds) and outputs/story_BGL.json
 """
 import json
+import runpy
 import socket
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from typing import TypedDict
 
@@ -25,8 +27,9 @@ RAW = ROOT / "data" / "raw" / "bgl" / "BGL.log"
 HISTORY = pd.Timedelta("7D")
 
 
-class State(TypedDict):
+class State(TypedDict, total=False):
     done: list                      # one record per agent that has had its turn
+    trusted: list                   # detectors that passed the Evaluator's trust gate
 
 
 def load(path):
@@ -112,6 +115,21 @@ def count_logs():
     return f"{sum(sum(x['findings_by_type'].values()) for x in s):,} anomalies in {sum(x['lines'] for x in s):,} lines"
 
 
+def trusted_detectors():
+    p = OUT / "agent_trust.json"
+    return [a["agent"] for a in load("agent_trust.json") if a["used"]] if p.exists() else []
+
+
+def count_rack():
+    r = load("scorecard_bgl.json")["rows"]["rack detector, all alerts"]
+    return f"{r['alerts_per_day']} alerts/day, {r['detected_recall']:.0%} of failures detected, precision {r['precision']:.0%}"
+
+
+def count_timing():
+    r = load("openstack_timing.json")
+    return f"caught {r['caught']} of {r['failures']} injected VM failures, {r['holdout_alarms']} alarms on the healthy run"
+
+
 def count_eval():
     return f"{sum(1 for _ in open(OUT / 'diagnoses.jsonl', encoding='utf-8'))} diagnoses"
 
@@ -154,6 +172,8 @@ def count_story():
 # (agent, what it does, section of the dashboard, script and arguments, how to count its output)
 STEPS = [
     ("Log Analysis Agent", "reads raw logs, flags anomalies", "anomalies", ["agents/log_agent.py"], count_logs),
+    ("BGL Rack Detector", "each rack against its own last 24 h", "anomalies", ["agents/bgl_stage.py"], count_rack),
+    ("OpenStack Timing Agent", "finds VM boot steps that are too slow", "anomalies", ["agents/openstack_timing/run.py"], count_timing),
     ("Evaluator Agent", "weighs the team's models", "evaluator", ["agents/evaluator.py", "--llm"], count_eval),
     ("Correlation Agent", "groups alarms into incidents", "incidents", ["agents/correlation.py"], count_corr),
     ("Prediction Agent", "forecasts failures", "risk", ["agents/prediction.py"], count_pred),
@@ -185,7 +205,22 @@ def skip_reason(agent, argv):
     return None
 
 
-def build_graph(steps, argv, run=lambda cmd: subprocess.run([sys.executable, *cmd], cwd=ROOT).returncode == 0, save=True):
+def run_agent(cmd):
+    """run one agent in this process. -> True when it finished cleanly."""
+    argv, sys.argv = sys.argv, [str(ROOT / cmd[0]), *cmd[1:]]
+    try:
+        runpy.run_path(sys.argv[0], run_name="__main__")
+        return True
+    except SystemExit as e:
+        return e.code in (None, 0)
+    except Exception:
+        traceback.print_exc()
+        return False
+    finally:
+        sys.argv = argv
+
+
+def build_graph(steps, argv, run=run_agent, save=True):
     """one LangGraph node per agent. A node runs or skips its agent, records what happened, and the graph carries on:
     a failed step leaves its last good output for the agents after it."""
     graph = StateGraph(State)
@@ -214,7 +249,10 @@ def build_graph(steps, argv, run=lambda cmd: subprocess.run([sys.executable, *cm
             if save:
                 json.dump(done, open(OUT / "workflow.json", "w", encoding="utf-8"))
             print(f"   {out}" + (f" ({seconds} s)" if seconds else ""), flush=True)
-            return {"done": done}
+            update = {"done": done}
+            if agent == "Evaluator Agent":
+                update["trusted"] = trusted_detectors()
+            return update
         return step
 
     for spec in steps:

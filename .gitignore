@@ -22,3 +22,6 @@ __MACOSX/
 .DS_Store
 brag-output*/
 .venv/
+*.log
+!data/fixtures/*.log
+!agents/log_analyst/data/raw/samples/*.log
