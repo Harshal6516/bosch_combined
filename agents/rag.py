@@ -112,6 +112,24 @@ def why_matched(es, doc_id, query):
     return f"score {r['explanation']['value']:.1f}; words that counted: {words}" if words else None
 
 
+# words that only ask for an action; a question with nothing else names no particular problem
+ASKS_ACTION = {"action", "actions", "take", "taken", "next", "step", "steps", "recommend", "recommended", "fix", "now", "best"}
+
+
+def next_action(ds, base):
+    """what to do first: the actions of the top-ranked incident. None when there is no incident."""
+    p = OUT / "incidents_corr" / f"{ds}.json"
+    inc = json.load(open(p, encoding="utf-8")) if p.exists() else []
+    if not inc or not inc[0]["actions"]:
+        return None
+    i, first = inc[0], inc[0]["actions"][0]
+    return dict(base, source=f"Recommendation Agent, top incident {i['id']}", citations=i["evidence"][:4],
+                answer=f"Start with the top incident. {first['action']}.",
+                parts=parts(("What happened", i["summary"]), ("What to do", " ".join(a["action"] + "." for a in i["actions"])),
+                            ("Why", first["why"]), ("Expected effect", first["expected_effect"] + "."),
+                            ("How sure we are", first["confidence"] + "."), ("Not known", first["unknown"])))
+
+
 def with_search(q, ds, res, es, finding=None):
     """add what full-text search finds for the question (or, if it names nothing searchable, for the problem itself)."""
     words = terms(q)
@@ -225,6 +243,9 @@ def facts_for(q, selected, es, frame, summary):
                     parts=parts(("Try asking", "Why did error spikes happen? Which services caused most warnings? What should I do?")))
     if kind == "first":
         return first_failed(ds, base)
+    if kind == "todo" and not [w for w in terms(q) if w not in ASKS_ACTION]:
+        if res := next_action(ds, base):
+            return res
     if kind == "metrics" and ds == "OpenStack" and (OUT / "openstack_timing.json").exists():
         return host_metrics(base)
     if kind == "metrics":
