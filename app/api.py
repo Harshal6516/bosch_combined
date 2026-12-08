@@ -227,6 +227,24 @@ def incidents(name: str):
     return dict(incidents=shown[:8], check=_metrics(OUT / "incidents_corr" / "metrics.json"))
 
 
+@app.get("/api/bgl_scorecard")
+def bgl_scorecard():
+    """both BGL detectors on one grader (evaluation/score_bgl.py), plus a few load spikes the rack detector left quiet."""
+    card = _metrics(OUT / "scorecard_bgl.json")
+    if not card:
+        raise HTTPException(404, {"message": "run agents/bgl_stage.py first"})
+    quiet = _metrics(OUT / "bgl_detector" / "suppressed.json") or []
+    return dict(card, quiet_examples=quiet[:4])
+
+
+@app.get("/api/openstack_timing")
+def openstack_timing():
+    r = _metrics(OUT / "openstack_timing.json")
+    if not r:
+        raise HTTPException(404, {"message": "run agents/openstack_timing/run.py first"})
+    return r
+
+
 @app.get("/api/risk/{name}")
 def risk(name: str):
     return _day2("risk", name)

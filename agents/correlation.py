@@ -125,8 +125,11 @@ def describe(inc, dataset, n):
     severity = "High" if any(s["severity"] == "High" for s in sig) or len(firsts) >= 20 else "Medium"
     lines = [l for s in sorted(strong, key=lambda x: x["start"]) for l in s["lines"][:2]][:6]
     many = len(firsts) > 1
+    at_start = sum(c["after_minutes"] == 0 for c in chain)
+    tied = at_start > 1                                   # several servers in the very first window: order unknown
     summary = (f"{len(sig)} related alarm(s) on {len(firsts)} server(s) between {inc['start']:%d %b %H:%M} and {inc['end']:%H:%M}. "
-               + (f"It showed up first on {root['server']} and then on {', '.join(c['server'] for c in chain[1:4])}."
+               + (f"{at_start} servers alarmed in the same first window, so none can be called first." if tied
+                  else f"It showed up first on {root['server']} and then on {', '.join(c['server'] for c in chain[1:4])}."
                   if many else f"All on {root['server']}."))
     shared = collections.Counter(e for s in sig for e in s["entities"]).most_common(1)
     if many and shared and shared[0][1] >= max(3, 0.8 * len(sig)):
@@ -134,7 +137,9 @@ def describe(inc, dataset, n):
     return dict(id=f"{dataset}-INC{n}", dataset=dataset, start=str(inc["start"]), end=str(inc["end"]), severity=severity,
                 servers=list(firsts), summary=summary, root_cause=root["server"],
                 agents=sorted({s.get("source", "?") for s in sig}), graph=evidence_graph(sig, root),
-                root_cause_note=("earliest strong signal among linked servers; a candidate, not proven" if many
+                tied=at_start if tied else 0,
+                root_cause_note=("listed first only because the log windows tie; not shown to be the cause" if tied
+                                 else "earliest strong signal among linked servers; a candidate, not proven" if many
                                  else "only one server involved"),
                 category=worst["category"], meaning=worst["meaning"], chain=chain, edges=edges,
                 timeline=[dict(at=str(s["start"]), server=s["server"], what=s["what"], severity=s["severity"])

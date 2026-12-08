@@ -265,7 +265,8 @@ def first_failed(ds, base):
     i = inc[0]
     then = ", ".join(f"{c['server']} (+{c['after_minutes']} min)" for c in i["chain"][1:5])
     return dict(base, source=f"Correlation Agent, incident {i['id']}", citations=i["evidence"][:4],
-                answer=f"In the top incident, {i['root_cause']} showed up first, around {i['start'][:16]}.",
+                answer=(f"In the top incident, {i['tied']} servers alarmed together around {i['start'][:16]}, so the logs do not show which failed first."
+                        if i.get("tied") else f"In the top incident, {i['root_cause']} showed up first, around {i['start'][:16]}."),
                 parts=parts(("What happened", i["summary"]), ("Then", then), ("What it could mean", i["meaning"]),
                             ("How sure we are", i["root_cause_note"] + "."),
                             ("What to do", " ".join(a["action"] + "." for a in i["actions"]))))

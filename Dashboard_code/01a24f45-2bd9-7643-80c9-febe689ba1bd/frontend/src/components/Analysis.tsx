@@ -132,6 +132,66 @@ export function PipelineStatus() {
   );
 }
 
+type Graded = { alerts_per_day: number; precision: number; detected_recall: number; early_recall: number; median_lead_min: number | null };
+type RackCard = {
+  test_period: string[]; rows: Record<string, Graded>; lift_vs_random: number; decisions: string[]; suppressed_load_spikes: number; note: string;
+  quiet_examples: { rack: string; ts: string; total: number; errors: number }[];
+};
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+function RackDetector() {
+  const c = useApi<RackCard>("/api/bgl_scorecard");
+  if (!c) return null;
+  return (
+    <Section title="BGL Rack Detector: same grader for every method" hint={`unseen period ${c.test_period[0].slice(0, 10)} to ${c.test_period[1].slice(0, 10)} · one failure on many racks counts once`}>
+      <div className="overflow-x-auto text-sm">
+        <table className="w-full border-collapse text-left">
+          <thead className="text-xs uppercase text-[var(--muted)]"><tr>{["Method", "Alerts per day", "Alerts that were right", "Failures detected", "Warned before it started"].map((h) => <th className="px-2" key={h}>{h}</th>)}</tr></thead>
+          <tbody>{Object.entries(c.rows).map(([name, r]) => (
+            <tr className="border-t border-[var(--line)]" key={name}><td className="px-2 py-1 font-bold">{name}</td><td className="px-2">{r.alerts_per_day}</td><td className="px-2">{pct(r.precision)}</td><td className="px-2">{pct(r.detected_recall)}</td><td className="px-2">{pct(r.early_recall)}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <div className="mt-2 text-sm"><b>{c.lift_vs_random}x</b> better than random alerts with the same timing pattern. {c.note}</div>
+      <div className="mt-2 grid gap-2 md:grid-cols-2">
+        <div className={inner}><div className="text-xs font-bold uppercase text-[var(--muted)]">What the agent decided</div>{c.decisions.map((d) => <div className="text-xs" key={d}>{d}</div>)}</div>
+        <div className={inner}><div className="text-xs font-bold uppercase text-[var(--muted)]">Normal load spikes left quiet ({c.suppressed_load_spikes >= 500 ? "500 or more" : c.suppressed_load_spikes})</div>
+          {c.quiet_examples.map((q) => <div className="text-xs" key={q.rack + q.ts}>{q.rack} · {q.ts.slice(0, 16).replace("T", " ")} · {q.total.toLocaleString("en-US")} lines, {q.errors} errors: no alarm</div>)}</div>
+      </div>
+    </Section>
+  );
+}
+
+type Timing = {
+  note: string; limit_s: number; healthy_median_s: number; caught: number; failures: number; holdout_alarms: number;
+  board: { detector: string; tp: number; fp: number; holdout_false_alarms: number; how: string }[];
+  alerts: { instance_id: string; at: string; observed_s: number; lead_vs_boot_s: number; labelled: boolean; lines: Cite[] }[];
+  followed: { of: number; followed: number };
+};
+
+function BootTiming() {
+  const t = useApi<Timing>("/api/openstack_timing");
+  if (!t) return null;
+  return (
+    <Section title="OpenStack Timing Agent: slow VM boots" hint="alerts while the VM is still booting, because 'VM Started' is overdue">
+      <div className="text-sm">A healthy boot step takes <b>{t.healthy_median_s} s</b>. The alarm level is <b>{t.limit_s} s</b>. Caught <b>{t.caught} of {t.failures}</b> injected failures, <b>{t.holdout_alarms}</b> alarms on an unseen healthy run. {t.followed.followed} of {t.followed.of} slow boots were followed by another within 5 minutes.</div>
+      <table className="mt-2 w-full border-collapse text-left text-sm">
+        <thead className="text-xs uppercase text-[var(--muted)]"><tr>{["Method", "Failures caught", "Wrong in the failure run", "Alarms on healthy run"].map((h) => <th className="px-2" key={h}>{h}</th>)}</tr></thead>
+        <tbody>{t.board.map((b) => <tr className="border-t border-[var(--line)]" key={b.detector}><td className="px-2 py-1 font-bold" title={b.how}>{b.detector}</td><td className="px-2">{b.tp} of {t.failures}</td><td className="px-2">{b.fp}</td><td className="px-2">{b.holdout_false_alarms}</td></tr>)}</tbody>
+      </table>
+      <div className="mt-2 grid gap-2">
+        {t.alerts.map((a) => (
+          <details className={inner} key={a.instance_id}>
+            <summary className="cursor-pointer text-sm"><b>{a.at.slice(0, 19)}</b> · VM {a.instance_id.slice(0, 8)} · boot step {a.observed_s} s · warned {a.lead_vs_boot_s} s before it finished · {a.labelled ? "injected failure" : "not labelled as a failure"}</summary>
+            <div>{a.lines.map((c) => <Line c={c} key={`${c.file}:${c.lineStart}`} />)}</div>
+          </details>
+        ))}
+      </div>
+      <div className="mt-2 text-xs text-[var(--muted)]">{t.note}</div>
+    </Section>
+  );
+}
+
 export function AnomalyDetection({ dataset }: { dataset: DatasetId }) {
   const a = useApi<Analysis>(`/api/dataset/${names[dataset]}`);
   if (!a) return <Section title="Anomaly Detection">Loading Log Analysis Agent results…</Section>;
@@ -139,6 +199,9 @@ export function AnomalyDetection({ dataset }: { dataset: DatasetId }) {
   const shown = order.flatMap((t) => a.findings.filter((f) => f.type === t).slice(0, t === "normal_spike" ? 1 : 3));
   const w = a.early_warning;
   return (
+    <>
+    {dataset === "bgl" ? <RackDetector /> : null}
+    {dataset === "openstack" ? <BootTiming /> : null}
     <Section title="Anomaly Detection: Log Analysis Agent" hint={`${a.lines.toLocaleString("en-US")} lines · ${a.bucket} windows · full data, not the 2k sample above`}>
       <div className="mb-3 grid gap-3 md:grid-cols-3">
         <div className={inner}><div className="text-xs text-[var(--muted)]">Findings</div>
@@ -170,6 +233,7 @@ export function AnomalyDetection({ dataset }: { dataset: DatasetId }) {
         ))}
       </div>
     </Section>
+    </>
   );
 }
 
@@ -602,7 +666,7 @@ export function Incidents({ dataset }: { dataset: DatasetId }) {
     <Section title="Incidents: Correlation Agent" hint="related alarms grouped; arrows show what followed what, not proven cause">
       <Pick value={name} options={[names[dataset], "Synthetic"]} onPick={setSrc} />
       {d?.check && name === "Synthetic" ? <div className="mb-2 text-xs text-[var(--muted)]">Checked on scripted failures: {d.check.grouped_into_one} of {d.check.incidents} grouped correctly, root cause right {d.check.root_cause_correct} of {d.check.incidents}.{d.check.dependencies ? ` Service links found in real logs: ${d.check.dependencies.learned.map((l) => `${l.link} (${l.requests.toLocaleString("en-US")} requests)`).join(", ")}; declared by us, not seen: ${d.check.dependencies.declared_not_in_logs.join(", ")}. With found links only: root cause right ${d.check.dependencies.learned_only.root_cause_correct} of ${d.check.dependencies.learned_only.incidents}, grouped ${d.check.dependencies.learned_only.grouped_into_one}.` : ""}</div> : null}
-      <div className="grid gap-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {(d?.incidents ?? []).slice(0, 5).map((x, i) => (
           <details className={inner} key={x.id} open={i === 0}>
             <summary className="cursor-pointer text-sm"><b style={{ color: tierColor[x.severity] }}>{x.severity.toUpperCase()}</b> · <b>{x.category}</b> · {x.summary}

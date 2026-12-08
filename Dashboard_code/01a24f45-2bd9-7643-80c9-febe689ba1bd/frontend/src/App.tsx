@@ -162,7 +162,7 @@ export function App() {
 
 function DashboardView({ dashboard }: { dashboard: MilestoneDashboard }) {
   return (
-    <div className="grid gap-5">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
       <div className="flex flex-col gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-4 shadow-sm md:flex-row md:items-center md:justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--accent)]">Source files</p>
@@ -179,7 +179,7 @@ function DashboardView({ dashboard }: { dashboard: MilestoneDashboard }) {
       <div id="pipeline"><PipelineStatus /></div>
       <details className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-4 shadow-sm">
         <summary className="cursor-pointer font-black">Data and pipeline details (parsing, services, trends, architecture)</summary>
-        <div className="mt-4 grid gap-5">
+        <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-5">
           <DatasetSummaryCards dashboard={dashboard} />
           <RawStructuredView samples={dashboard.rawStructuredSamples} />
           <ServicesAndEvents dashboard={dashboard} />

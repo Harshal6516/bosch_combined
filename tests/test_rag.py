@@ -46,7 +46,7 @@ CASES = [
     ("How many errors happened in BGL?", None, "count", "BGL", r"BGL has [\d,]+ error", False),
     ("Which node has the most errors?", "BGL", "count", "BGL", r"R30-M0-N9", False),
     ("Why is CPU high?", "OpenStack", "metrics", "OpenStack", r"not high.*virtual CPUs", True),
-    ("What failed first?", "OpenStack", "first", "OpenStack", r"showed up first", True),
+    ("What failed first?", "OpenStack", "first", "OpenStack", r"showed up first|which failed first", True),
     ("Which service is risky?", "OpenStack", "forecast", "OpenStack", r"nova-compute", True),
     ("What action should be taken next?", "BGL", "todo", "BGL", r"What to do", True),
     ("Why is the response time slow?", "HDFS", "metrics", "HDFS", r"can't tell", False),
