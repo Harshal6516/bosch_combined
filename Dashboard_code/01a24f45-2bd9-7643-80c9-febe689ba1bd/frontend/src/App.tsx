@@ -113,6 +113,9 @@ export function App() {
             <h1 className="mt-1 text-3xl font-black tracking-normal text-[var(--ink)] md:text-4xl">
               LogPulse incident intelligence
             </h1>
+            <p role="note" className="mt-1 text-sm font-bold" style={{ color: "var(--warn)" }}>
+              Replay of historical logs on one laptop. A demo, not production monitoring.
+            </p>
           </div>
         </div>
 

@@ -137,6 +137,11 @@ type RackCard = {
   test_period: string[]; rows: Record<string, Graded>; lift_vs_random: number; decisions: string[]; suppressed_load_spikes: number; note: string;
   quiet_examples: { rack: string; ts: string; total: number; errors: number }[];
 };
+/** a limit shown right beside the numbers it limits */
+function Caveat({ children }: { children: ReactNode }) {
+  return <div role="note" className="mb-2 rounded-md border-l-4 p-2 text-sm font-bold" style={{ borderColor: "var(--warn)", background: "var(--panel)" }}>{children}</div>;
+}
+
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 function RackDetector() {
@@ -144,6 +149,7 @@ function RackDetector() {
   if (!c) return null;
   return (
     <Section title="BGL Rack Detector: same grader for every method" hint={`unseen period ${c.test_period[0].slice(0, 10)} to ${c.test_period[1].slice(0, 10)} · one failure on many racks counts once`}>
+      <Caveat>Noisy: {c.rows["rack detector, all alerts"]?.alerts_per_day} rack alerts a day. {c.note}</Caveat>
       <div className="overflow-x-auto text-sm">
         <table className="w-full border-collapse text-left">
           <thead className="text-xs uppercase text-[var(--muted)]"><tr>{["Method", "Alerts per day", "Alerts that were right", "Failures detected", "Warned before it started"].map((h) => <th className="px-2" key={h}>{h}</th>)}</tr></thead>
@@ -152,7 +158,7 @@ function RackDetector() {
           ))}</tbody>
         </table>
       </div>
-      <div className="mt-2 text-sm"><b>{c.lift_vs_random}x</b> better than random alerts with the same timing pattern. {c.note}</div>
+      <div className="mt-2 text-sm"><b>{c.lift_vs_random}x</b> better than random alerts with the same timing pattern.</div>
       <div className="mt-2 grid gap-2 md:grid-cols-2">
         <div className={inner}><div className="text-xs font-bold uppercase text-[var(--muted)]">What the agent decided</div>{c.decisions.map((d) => <div className="text-xs" key={d}>{d}</div>)}</div>
         <div className={inner}><div className="text-xs font-bold uppercase text-[var(--muted)]">Normal load spikes left quiet ({c.suppressed_load_spikes >= 500 ? "500 or more" : c.suppressed_load_spikes})</div>
@@ -198,7 +204,7 @@ function EarlySignals() {
 }
 
 type Timing = {
-  note: string; limit_s: number; healthy_median_s: number; caught: number; failures: number; holdout_alarms: number;
+  note: string; limit_s: number; healthy_median_s: number; caught: number; failures: number; holdout_alarms: number; recall_interval?: number[];
   board: { detector: string; tp: number; fp: number; holdout_false_alarms: number; how: string }[];
   alerts: { instance_id: string; at: string; observed_s: number; lead_vs_boot_s: number; labelled: boolean; lines: Cite[] }[];
   followed: { of: number; followed: number };
@@ -209,6 +215,7 @@ function BootTiming() {
   if (!t) return null;
   return (
     <Section title="OpenStack Timing Agent: slow VM boots" hint="alerts while the VM is still booting, because 'VM Started' is overdue">
+      <Caveat>Demo result on only {t.failures} labelled failures{t.recall_interval ? `: caught ${t.caught} of ${t.failures}, but the 95% interval for the true share is ${pct(t.recall_interval[0])} to ${pct(t.recall_interval[1])}` : ""}. {t.note}</Caveat>
       <div className="text-sm">A healthy boot step takes <b>{t.healthy_median_s} s</b>. The alarm level is <b>{t.limit_s} s</b>. Caught <b>{t.caught} of {t.failures}</b> injected failures, <b>{t.holdout_alarms}</b> alarms on an unseen healthy run. {t.followed.followed} of {t.followed.of} slow boots were followed by another within 5 minutes.</div>
       <table className="mt-2 w-full border-collapse text-left text-sm">
         <thead className="text-xs uppercase text-[var(--muted)]"><tr>{["Method", "Failures caught", "Wrong in the failure run", "Alarms on healthy run"].map((h) => <th className="px-2" key={h}>{h}</th>)}</tr></thead>
@@ -222,7 +229,6 @@ function BootTiming() {
           </details>
         ))}
       </div>
-      <div className="mt-2 text-xs text-[var(--muted)]">{t.note}</div>
     </Section>
   );
 }
@@ -580,6 +586,10 @@ export function RiskForecast({ dataset }: { dataset: DatasetId }) {
       {r ? (
         <>
           {m?.eta_errors ? <div className="mb-2 text-xs">Time-to-failure guess, typical error at the moment of the alarm: {Object.entries(m.eta_errors).map(([k, v]) => `${k.replaceAll("_", " ")} ${v.median_error_s ?? "-"} s (${v.alarms} alarms)`).join(" · ")}. These are faults we triggered on our own toy service.</div> : null}
+          {name === "Lab" ? <Caveat>Our own toy service in containers, faults triggered on purpose. Measured readings, replayed. Not a production system.</Caveat>
+            : !r.validated ? <Caveat>Not validated: no scored forecast model for this dataset.</Caveat>
+            : m && m.model.precision < 0.5 ? <Caveat>Weak model: {(m.model.precision * 100).toFixed(1)}% precision, about {Math.round(1 / Math.max(m.model.precision, 0.001))} alarms for each correct one. Do not act on a forecast alone.</Caveat>
+            : <Caveat>Measured on {m?.lead_time.failures ?? m?.lead_time.bursts_started} failures only, in replayed logs.</Caveat>}
           <div className={`${inner} mb-2 text-sm`} style={{ borderColor: r.validated ? undefined : "var(--warn)" }}>
             {r.note}
             {m?.logs_only && m.logs_plus_metrics ? <LabCompare a={m.logs_only} b={m.logs_plus_metrics} eta={m.memory_eta_median_error_s} extra={m.extra_tests} /> : m ? (
@@ -709,7 +719,8 @@ export function Incidents({ dataset }: { dataset: DatasetId }) {
   const name = names[dataset];
   const d = useApi<{ incidents: Incident[]; links: { link: string; requests: number }[] }>(`/api/incidents/${name}`);
   return (
-    <Section title="Incidents: Correlation Agent" hint="related alarms grouped; arrows show what followed what, not proven cause">
+    <Section title="Incidents: Correlation Agent" hint="related alarms grouped; arrows show what followed what">
+      <Caveat>A root cause here is a candidate, not proof: alarms are linked because they are close in time and share something. These logs have no root-cause labels to check it against.</Caveat>
       {name === "OpenStack" && d?.links.length ? <div className="mb-2 text-xs text-[var(--muted)]">Service links found in these logs: {d.links.map((l) => `${l.link} (${l.requests.toLocaleString("en-US")} requests)`).join(", ")}.</div> : null}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {(d?.incidents ?? []).slice(0, 5).map((x, i) => (
@@ -827,6 +838,7 @@ function LiveReplay() {
 
   return (
     <div>
+      <Caveat>Recorded run of our own toy service, fault triggered on purpose. Replayed, not live.</Caveat>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         {(lab?.replay ?? []).map((x) => (
           <button className={`rounded-md border border-[var(--line)] px-3 py-1 text-xs font-bold ${x.kind === kind ? "bg-[var(--accent)] text-white" : "bg-[var(--panel)]"}`}

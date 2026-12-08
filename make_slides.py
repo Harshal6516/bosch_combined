@@ -171,7 +171,9 @@ def build(path):
           [[b["detector"], f"{b['tp']} of {boot['failures']}", b["fp"], b["holdout_false_alarms"]] for b in boot["board"]], 15)
     if leads:
         text(s, 0.6, 4.1, 12.1, 0.6, f"Warning came {min(leads):.0f} to {max(leads):.0f} s before the boot finished.", 18, ACCENT, bold=True)
-    text(s, 0.6, 5.2, 12.1, 1.4, boot["note"], 14, MUTED)
+    lo, hi = boot["recall_interval"]
+    text(s, 0.6, 4.7, 12.1, 0.5, f"Only {boot['failures']} labelled failures: the 95% interval for the share caught is {lo:.0%} to {hi:.0%}.", 16, DANGER, bold=True)
+    text(s, 0.6, 5.4, 12.1, 1.4, boot["note"], 14, MUTED)
 
     # 7
     logs, both = lab["logs_only"], lab["logs_plus_metrics"]

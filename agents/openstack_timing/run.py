@@ -23,6 +23,15 @@ NOTE = ("Real OpenStack logs with {n} injected failures, so these scores rest on
         "singled out after looking at the failure run.")
 
 
+def wilson(k, n, z=1.96):
+    """95% interval for a share measured on n cases: how little a handful of cases can tell."""
+    if not n:
+        return [0.0, 1.0]
+    p, d = k / n, 1 + z * z / n
+    mid, half = (p + z * z / (2 * n)) / d, z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    return [round(max(mid - half, 0.0), 3), round(min(mid + half, 1.0), 3)]
+
+
 def lines_of(df, instance, start, end, n=4):
     d = df[(df.instance_id == instance) & df.ts.between(start, end)].head(n)
     return [dict(file=r.file, lineStart=int(r.line_no), lineEnd=int(r.line_no), service=r.service, severity=r.level,
@@ -74,10 +83,12 @@ def run():
     near = res[res.role == "test"]
     api_q = api.groupby("role").rt.quantile(0.95)
     hr = res[res.role != "test"]
+    caught = int((test.labeled_failure & flags[test.index]).sum())
     out = dict(
+        recall_interval=wilson(caught, len(labels)),
         note=NOTE.format(n=len(labels), z=D.Z_FLOOR, s=D.MIN_EXCESS_S, rel=D.MIN_EXCESS_REL), vms=int(len(L)), healthy_vms=int(len(healthy)), limit_s=round(limit, 1),
         healthy_median_s=round(base["image_to_boot"]["median"], 1), failures=int(len(labels)),
-        caught=int((test.labeled_failure & flags[test.index]).sum()), flagged=int(flags[test.index].sum()),
+        caught=caught, flagged=int(flags[test.index].sum()),
         holdout_alarms=int(flags[L.role == "holdout"].sum()), board=board, alerts=alerts,
         followed=dict(of=len(alerts), followed=sum(a["followed_by"] > 0 for a in alerts)),
         host=dict(api_p95_healthy_s=round(float(api_q.drop("test").max()), 3), api_p95_failure_s=round(float(api_q["test"]), 3),
