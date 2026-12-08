@@ -1,0 +1,107 @@
+-> Log Analysis Agent: reads raw logs, flags anomalies
+
+HDFS: 2000 lines, 2000 records, 16 templates, 0.2s, parser accuracy(2k)=0.998
+  findings: {'early_warning': 4, 'normal_spike': 4, 'warning_spike': 2} | early warning: {'spikes': 2, 'spikes_with_earlier_signal': 2, 'median_lead_min': 60}
+  [Medium] warning_spike 2008-11-10 08:00:00 dfs.DataNode: 13 warnings+errors; normal is about 0 | HDFS_2k.log:320 10.251.111.130:50010:Got exception while serving blk_3169060243663461885 to /10.
+  [Medium] warning_spike 2008-11-10 13:00:00 dfs.DataNode: 11 warnings+errors; normal is about 1 | HDFS_2k.log:686 10.251.71.240:50010:Got exception while serving blk_-8082428389627750477 to /10.
+
+OpenStack: 207820 lines, 207812 records, 94 templates, 44.6s, parser accuracy(2k)=0.513
+  findings: {'error_spike': 8, 'new_error_pattern': 2} | early warning: {'spikes': 8, 'spikes_with_earlier_signal': 0, 'median_lead_min': None}
+  [High] error_spike 2017-05-16 03:15:00 nova-compute: 23 errors in this window; normal is about 0 | openstack_normal1.log:27179 Error during ComputeManager._run_image_cache_manager_pass
+  [High] new_error_pattern 2017-05-16 03:15:00 nova-compute: 21 warning/error template(s) never seen before in this data | openstack_normal1.log:27179 Error during ComputeManager._run_image_cache_manager_pass
+
+BGL: 400000 lines, 400000 records, 159 templates, 48.0s, parser accuracy(2k)=0.969
+  findings: {'error_spike': 39, 'normal_spike': 33, 'new_error_pattern': 11, 'early_warning': 2} | early warning: {'spikes': 39, 'spikes_with_earlier_signal': 20, 'median_lead_min': 270}
+  evaluation: {'normal_spike_windows': 33, 'normal_spike_windows_with_real_alerts': 1, 'labelled_alert_bursts': 16, 'bursts_flagged': 15, 'burst_recall': 0.938, 'flagged_windows': 42, 'flagged_windows_with_real_alerts': 29, 'precision': 0.69, 'share_of_all_windows_with_alerts': 0.136}
+  [High] error_spike 2005-06-12 01:00:00 KERNEL: 24321 errors in this window; normal is about 0 | BGL.log:240343 data TLB error interrupt
+  [High] error_spike 2005-06-12 03:00:00 KERNEL: 23848 errors in this window; normal is about 0 | BGL.log:287974 data TLB error interrupt
+   105 anomalies in 609,820 lines (95.7 s)
+-> Evaluator Agent: weighs the team's models
+{'A_openstack_seq_kalaki': 'skill=1.00 n=1327', 'A_openstack_seq': 'skill=0.00 n=440', 'B_openstack_ts': 'skill=0.01 n=340', 'B_synth_ts': 'skill=0.82 n=18', 'C_hdfs_pca': 'skill=0.77 n=120028', 'C_hdfs_lstm': 'skill=0.73 n=120028', 'D_bgl_line': 'skill=0.98 n=5000'}
+llm sources: Counter({'ollama': 20}) | log: []
+- [hdfs/session] Surprise scores indicate potential issues with session 'C_hdfs_pca' and 'C_hdfs_lstm'. Events with high surprise values suggest anomalies that may require further investigation. cites=0 valid=True
+- [hdfs/session] Surprise scores indicate potential issues with session 'C_hdfs_pca' and 'C_hdfs_lstm'. Events with high surprise scores suggest anomalies in the HDFS dataset. cites=0 valid=True
+- [hdfs/session] Surprise scores indicate potential issues with session 'C_hdfs_pca' and 'C_hdfs_lstm'. Events with high surprise values suggest anomalies in the HDFS dataset. cites=0 valid=True
+- [hdfs/session] Surprising events with high SPE scores indicate potential issues. Events #12 and #14 have the highest surprise scores, suggesting a possible problem. cites=0 valid=True
+- [hdfs/session] Surprise scores indicate potential issues with dataset 'hdfs' sessions. Events with high surprise scores suggest anomalies that may require further investigation. cites=0 valid=True
+- [openstack_synth/window] The nova-scheduler is unable to find valid hosts, leading to errors and increased latency. This is indicated by multiple log entries reporting 'No valid host was found. There are not enough hosts available' and metrics showing increased error and latency. cites=5 valid=True
+- [openstack_synth/window] The nova-api service is experiencing multiple DBConnectionError timeouts, leading to increased latency and errors. This issue is impacting the service's performance. cites=5 valid=True
+- [openstack_synth/window] Multiple DBConnectionError timeouts occurred in the nova-api service, indicating potential database connection issues. cites=5 valid=True
+- [openstack_synth/window] Multiple instances failed to spawn due to libvirtError: internal error, indicating a potential issue with the nova-compute service. cites=5 valid=True
+- [openstack_synth/window] Multiple instances failed to spawn due to libvirtError: internal error. The error rate is high, and memory usage is slightly above average. cites=5 valid=True
+- [openstack/session] An error occurred during instance creation, resulting in a libvirt.libvirtError. The traceback points to a failure in the _build_resources method of the nova.compute.manager. cites=3 valid=True
+- [openstack/session] An error occurred in the nova.compute.manager during the instance creation process, specifically in the _build_resources method, which triggered a traceback. This issue might be related to the libvirt driver at line 3700. The events suggest a potential performance issue. cites=3 valid=True
+20 diagnoses -> C:\Users\RANBIR\Desktop\bosch_combined\LogPulse_Combined\outputs\diagnoses.jsonl
+   20 diagnoses (93.0 s)
+-> Correlation Agent: groups alarms into incidents
+BGL: 5052 alarms {'D line model': 5000, 'Log Analysis': 52} -> 30 incidents; 0 seen by 2+ agents; largest on 1015 server(s)
+OpenStack: 10 alarms {'Log Analysis': 10} -> 9 incidents; 0 seen by 2+ agents; largest on 1 server(s)
+HDFS: 63 alarms {'C HDFS models': 57, 'Log Analysis': 6} -> 60 incidents; 1 seen by 2+ agents; largest on 2 server(s)
+Synthetic: 18 alarms {'B time-series (synthetic)': 18} -> 4 incidents; 0 seen by 2+ agents; largest on 3 server(s)
+synthetic check: {'data': 'SYNTHETIC', 'incidents': 16, 'grouped_into_one': 16, 'root_cause_correct': 16, 'all_services_included': 16, 'dependencies': {'learned': [{'link': 'nova-api <-> nova-compute', 'requests': 4129}], 'declared_not_in_logs': ['nova-api <-> nova-scheduler', 'nova-compute <-> nova-scheduler'], 'learned_only': {'data': 'SYNTHETIC', 'incidents': 16, 'grouped_into_one': 16, 'root_cause_correct': 16, 'all_services_included': 16}}}
+   103 incidents (3.0 s)
+-> Prediction Agent: forecasts failures
+
+BGL: 8 forecasts, validated=True
+  unit: midplane x hour
+  target: >= 10 alert lines in the next 3 hours
+  split: time order 60/20/20
+  base_rate: 0.0016
+  model: {'pr_auc': 0.0637, 'precision': 0.0131, 'recall': 0.3272, 'f1': 0.0252, 'alarms': 5408, 'positives': 217, 'rows': 132096}
+  validation: {'pr_auc': 0.0133, 'precision': 0.0297, 'recall': 0.5201, 'f1': 0.0562, 'alarms': 5219, 'positives': 298, 'rows': 131584}
+  persistence (last hour bad): {'pr_auc': 0.0122, 'precision': 0.0122, 'recall': 0.2903, 'f1': 0.0234, 'alarms': 5169, 'positives': 217, 'rows': 132096}
+  trend (rising): {'pr_auc': 0.0119, 'precision': 0.0128, 'recall': 0.2857, 'f1': 0.0245, 'alarms': 4834, 'positives': 217, 'rows': 132096}
+  while_still_quiet: {'model': {'pr_auc': 0.0016, 'precision': 0.0, 'recall': 0.0, 'f1': 0.0, 'alarms': 261, 'positives': 121, 'rows': 117664}, 'persistence': {'pr_auc': 0.001, 'precision': 0.0, 'recall': 0.0, 'f1': 0.0, 'alarms': 0, 'positives': 121, 'rows': 117664}}
+  lead_time: {'bursts_started': 62, 'warned_before': 24, 'median_hours': 2.0, 'warned_while_quiet': 0}
+  came_true_by_tier: {'High': '1 of 4', 'Medium': '31 of 627', 'Low': '185 of 131465'}
+
+Synthetic: 3 forecasts, validated=True
+  unit: service x minute
+  target: failure within the next 15 minutes
+  split: different random seeds
+  data: SYNTHETIC
+  base_rate: 0.0146
+  model: {'pr_auc': 0.3206, 'precision': 0.5548, 'recall': 0.3185, 'f1': 0.4047, 'alarms': 155, 'positives': 270, 'rows': 18510}
+  persistence (errors now): {'pr_auc': 0.1753, 'precision': 0.7031, 'recall': 0.1667, 'f1': 0.2695, 'alarms': 64, 'positives': 270, 'rows': 18510}
+  lead_time: {'failures': 18, 'warned_before': 9, 'median_minutes': 14.0, 'false_alarm_minutes_per_hour': 0.1}
+
+OpenStack: 2 forecasts, validated=False
+
+HDFS: 1 forecasts, validated=False
+   14 risk forecasts (42.1 s)
+-> Prediction (CPU/memory): same, with real container readings
+runs 192; failures by kind: {'memory_leak': 32, 'slow_dependency': 32, 'crash': 32, 'cpu_overload': 25}
+
+logs only: precision 0.6254 recall 0.35 PR-AUC 0.4812 | warned before 15/31 (median 14.0 s) | false alarms in healthy runs 3 of 17
+  by fault: {'memory_leak': {'failures': 8, 'warned': 0, 'lead': [], 'median_lead_s': None}, 'cpu_overload': {'failures': 7, 'warned': 7, 'median_lead_s': 23.0}, 'slow_dependency': {'failures': 8, 'warned': 8, 'median_lead_s': 7.0}, 'crash': {'failures': 8, 'warned': 0, 'lead': [], 'median_lead_s': None}}
+
+logs + CPU/memory: precision 0.7511 recall 0.5355 PR-AUC 0.6918 | warned before 23/31 (median 15.0 s) | false alarms in healthy runs 3 of 17
+  by fault: {'memory_leak': {'failures': 8, 'warned': 8, 'median_lead_s': 15.5}, 'cpu_overload': {'failures': 7, 'warned': 7, 'median_lead_s': 21.0}, 'slow_dependency': {'failures': 8, 'warned': 8, 'median_lead_s': 7.0}, 'crash': {'failures': 8, 'warned': 0, 'lead': [], 'median_lead_s': None}}
+
+Not chosen: memory level, same test runs (48 runs): warned 23/31, precision 0.707, false alarms in healthy runs 6 of 17 | logs only: 15/31
+
+A second service shape, never trained on (24 runs): warned 12/16, precision 0.9677, false alarms in healthy runs 0 of 8 | logs only: 8/16
+
+memory time-to-full median error (s): 0.7842345565436677
+   warned before 23 of 31 lab failures (14.2 s)
+-> Recommendation Agent: suggests actions (runs inside the two above)
+   92 actions with reasons
+-> Grader: checks scores, human verdicts and drift
+8 scores, 0 below baseline; drift: ['20% of recent lines are message types never seen in training']
+   8 scores, 0 below baseline; drift flagged (25.1 s)
+-> Brief coverage: matches results to the assignment
+partial  Errors rising before a failure: lab, logs only: warned before 8 of 8 slow-dependency failures; real BGL forecast is weak (precision 1.3%)
+covered  CPU or memory rising before degradation: memory leak warned 8 of 8 (logs only 0 of 8), CPU overload 7 of 7; memory-full guess off by 0.8 s
+covered  Many services failing from one root cause: right root cause in 16 of 16 scripted incidents; 1 incident(s) on real logs seen by 2+ agents (no root-cause labels to score them)
+covered  Response-time spike before an outage: warned before 8 of 8 outages, median 7 s ahead
+partial  Normal spikes versus real anomalies: real BGL: 33 volume spikes left quiet, 1 of them held real alerts; lab: false alarm in 2 of 8 harmless bursts
+{'name': 'BGL', 'kind': 'infrastructure (supercomputer)', 'lines': 400000, 'period': ['2005-06-03 22:42', '2005-06-14 00:45'], 'components': 7, 'warnings': 56, 'errors': 179282, 'metrics': 'none in this dataset', 'known_failures': 'alert labels: 16 alert bursts'}
+{'name': 'HDFS', 'kind': 'infrastructure (distributed file system)', 'lines': 2000, 'period': ['2008-11-09 20:36', '2008-11-11 10:20'], 'components': 4, 'warnings': 80, 'errors': 0, 'metrics': 'none in this dataset', 'known_failures': 'block labels: 8,476 failed blocks in the full set (team model C)'}
+{'name': 'OpenStack', 'kind': 'cloud services, application and infrastructure', 'lines': 207820, 'period': ['2017-05-14 19:39', '2017-05-17 12:02'], 'components': 3, 'warnings': 3118, 'errors': 188, 'metrics': 'none in this dataset', 'known_failures': 'a recording with injected failures next to two normal recordings'}
+{'name': 'Lab', 'kind': 'application (one small service)', 'metrics': 'real CPU, memory and response time', 'known_failures': '31 injected failures in 48 test runs'}
+   3 of 5 scenarios covered, 2 partial (0.1 s)
+-> End-to-end trace: follows one real case through all agents
+R71-M0 2005-12-04 19:00:00 | anomalies: 1 on R71-M0 | incident: True | outcome: 10 alerts
+   R71-M0: failure came true (46.9 s)
+-> Pipeline publish: Kafka -> Elasticsearch
+   skipped: not asked (add --publish)

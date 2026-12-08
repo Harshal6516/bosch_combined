@@ -21,3 +21,4 @@ dist/
 __MACOSX/
 .DS_Store
 brag-output*/
+.venv/

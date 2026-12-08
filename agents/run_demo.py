@@ -76,7 +76,7 @@ def build_story():
         near, scope = recent, f"elsewhere in the system (none on {mid} itself)"
     near = sorted(near, key=lambda f: (f["window_start"], f["score"]), reverse=True)[:3]
 
-    signals = C.signals_from(findings, "BGL") + [s for s in C.team_signals_bgl(before=at) if s["start"] >= at - HISTORY]
+    signals = C.signals_from(findings, "BGL") + [s for s in C.TEAM["BGL"](before=at) if s["start"] >= at - HISTORY]
     incidents = C.correlate(signals, pd.Timedelta("2h"), "BGL")
     touching = [i for i in incidents if any(s.startswith(mid) for s in i["servers"]) and at - pd.Timestamp(i["end"]) <= pd.Timedelta("24h")]
     incident = max(touching, key=lambda i: i["end"], default=None)

@@ -249,7 +249,12 @@ def team_signals_hdfs():
     return out
 
 
-TEAM = {"BGL": team_signals_bgl, "HDFS": team_signals_hdfs}
+def bgl_signals(before=None):
+    from anomaly_detector.to_signals import signals as rack_signals
+    return team_signals_bgl(before) + rack_signals(before)
+
+
+TEAM = {"BGL": bgl_signals, "HDFS": team_signals_hdfs}
 
 
 def correlate(signals, gap, dataset):
