@@ -2,7 +2,17 @@
 
 A multi-agent system that reads system logs, flags anomalies, links related alarms into incidents, predicts likely
 failures and recommends preventive actions. Every alert is explained in plain English and backed by the exact log
-lines. It runs on free or local AI models, and a person decides what to do.
+lines. The language model runs locally (Ollama), and a person decides what to do.
+
+## Where each part came from
+This repository combines four team prototypes. The originals are unchanged.
+
+| Part | Source repository |
+|---|---|
+| LangGraph workflow, correlation, prediction, recommendation, Advisor, pipeline, lab, dashboard (base) | `Bosch_AI` |
+| BGL rack detector, streaming BGL parser, shared grader (`agents/anomaly_detector`, `agents/log_analyst`, `evaluation/`) | `Bosch-hackathon` |
+| OpenStack VM boot-step timing detector (`agents/openstack_timing`) | `LogPulse` |
+| Elasticsearch `_explain` on Advisor search results | `Bosch_AI_backup` |
 
 `DEMO.md` holds the demo script, the measured results and the honest limits. `LogPulse.pptx` is the five-minute deck.
 
@@ -13,7 +23,8 @@ lines. It runs on free or local AI models, and a person decides what to do.
 - `pipeline/`: Vector, Kafka, Elasticsearch and Kibana (`docker-compose.yml`), indexer, setup scripts
 - `app/api.py`: backend. `Dashboard_code/*/frontend`: React dashboard
 - `lab/`: a small service run in limited containers to record real CPU and memory readings
-- `tests/`: run each file with `python tests/<name>.py`
+- `tests/`: run each file with `python tests/<name>.py` (`test_rag.py` needs the API; set `LOGPULSE_API` if it is not on port
+  8000). Parser tests: `cd agents/log_analyst && python -m pytest tests`
 
 ## Not in this repository
 Datasets, model outputs, trained models and the `.env` file. A fresh clone shows nothing until you add the data and run
@@ -27,7 +38,7 @@ the steps below.
 ## Setup
 Needs Python 3.12, Node 22, Docker Desktop, and (optional) Ollama with `qwen2.5:7b-instruct`.
 
-    pip install -r requirements-app.txt scipy python-pptx playwright
+    pip install -r requirements-app.txt python-pptx playwright pytest matplotlib
     pip install torch                        # only to train the sequence models
     cd Dashboard_code/*/frontend && npm ci && cd ../../..
 
@@ -42,9 +53,8 @@ Download the full `BGL` and `OpenStack` archives linked from the LogHub README a
 
 Create `.env` in the root (never commit it):
 
-    GEMINI_API_KEY=            # all three keys are optional; without them Ollama, then rules, are used
-    OPENROUTER_API_KEY=
-    GROQ_API_KEY=
+    LLM_CHAIN=ollama           # local model only; rules are the fallback
+    OLLAMA_MODEL=qwen2.5:7b-instruct
     ELASTIC_PASSWORD=          # choose your own strong values for these five
     KIBANA_PASSWORD=
     KIBANA_KEY=                # 32 characters or more
@@ -67,7 +77,8 @@ Create `.env` in the root (never commit it):
         python lab/run_lab.py 8 1 && python lab/run_lab.py 8 9
         LAB_DIR=lab_quiet LAB_PARALLEL=2 python lab/run_lab.py 8 17
         LAB_DIR=lab_test LAB_PARALLEL=2 python lab/run_lab.py 8 33
-4. Run every agent: `python agents/run_demo.py --publish`
+4. Run every agent: `python agents/run_demo.py --publish`. The first run parses all 4.7M BGL lines (about 5 minutes);
+   later runs reuse `data/processed/`.
 5. Dashboard and API: `cd pipeline && docker compose --env-file ../.env up -d app`, then open http://127.0.0.1:8000
 6. Live agents over Kafka: `python agents/live.py memory_leak`
 

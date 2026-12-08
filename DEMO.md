@@ -28,6 +28,34 @@ In Kibana pick Discover > "LogPulse anomalies" and set the time range to 2005-20
 7. "At scale: Vector parses and masks, Kafka buffers and allows replay, Elasticsearch indexes, RAG answers with citations."
    Only say the pipeline is running if the stack cards show it running.
 
+## Combined build: what is new, and what to say
+Measured on this laptop. Say the limit in the same breath as the number.
+
+**BGL rack detector** (dashboard: pick BGL). Each rack is compared with its own previous 24 hours. On the unseen last
+30% of BGL (181 failure moments):
+- all alerts: 86% of failures detected, 46% of alerts right, warned before 18%, 86 rack alerts a day;
+- "serious" alerts only: 85% detected, 69% right;
+- about 15 times better than random alerts with the same timing pattern;
+- the earlier hourly system-wide detector, same grader: 18% detected, 13% right (but only 4 alerts a day, and 74% right
+  if the rack is ignored).
+Say honestly: a plain error-count rule scores about the same as the "serious" alerts. What the z-score adds is the
+"watch" level (more early warnings, mostly wrong) and the load-spike gate.
+
+**Real multi-rack incident** (Incidents > BGL). 25 Nov: all 64 racks report a severed link to one address,
+172.16.96.116, within minutes. Found by two independent detectors. All racks alarm in the same window, so we do not
+claim which failed first; we point at the shared address.
+
+**OpenStack boot-step timing** (pick OpenStack). A healthy VM boot step takes 13.1 s. Caught 4 of 4 injected failures,
+warned 6 to 28 s before the boot finished, 0 alarms on an unseen healthy run, 1 alert in the failure run that is not
+labelled. Error-spike and Isolation Forest methods catch 0 of 4. Say honestly: 4 failures is very few, and the gate
+sizes were set by hand after looking at this data.
+
+**Advisor** answers the four questions in the brief: "Why is CPU high?", "What failed first?", "Which service is
+risky?", "What action should be taken next?". For OpenStack the CPU answer is "it is not high": the readings come from
+the log messages themselves.
+
+**Elasticsearch `_explain`**: under "Ask the Logs", each full-text hit shows which words earned its score.
+
 ## Honest limits (say them if asked)
 - This runs on one laptop on sample files, not a live stream and not 100 GB/day.
 - Retrieval is keyword search (no embeddings yet). Counting questions are database aggregations, not the LLM.
@@ -73,7 +101,7 @@ Say honestly:
 - Synthetic: warned before 9 of 18 failures, typically 14 minutes ahead, few false alarms. Synthetic data.
 - Correlation: 16 of 16 scripted incidents grouped with the right root cause. Same generator and a hand-written
   service dependency map, so it is a check of the logic, not of real-world accuracy.
-- OpenStack and HDFS forecasts are a trend rule and are marked NOT VALIDATED.
+- The HDFS forecast is a trend rule and is marked NOT VALIDATED. OpenStack uses the boot-step watchdog.
 - Actions are suggestions for a person. Nothing is executed.
 
 ## Live lab: real CPU and memory readings (Risk Forecast > "Live lab")
