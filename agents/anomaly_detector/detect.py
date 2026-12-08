@@ -80,7 +80,11 @@ def robust_z(w: pl.DataFrame, cfg: Config) -> pl.DataFrame:
 
 def fuse(w: pl.DataFrame, z_hard: float, cfg: Config, signals=SIGNALS, gate: bool = True) -> pl.DataFrame:
     w = w.with_columns(pl.max_horizontal(pl.col(f"z_{c}").fill_null(0.0) for c in signals).alias("z_max"))
-    spike = (pl.col("z_log_total").fill_null(0.0) > cfg.spike_volume_z) & (pl.col("z_max") < cfg.z_soft)
+    # Load spike = the rack's volume jumped. Default: and NO signal moved (z_max < z_soft); such windows could not
+    # alarm anyway, so this only labels them. gate_on_error_share: and its ERROR SHARE did not move; more traffic
+    # brings more new/rare message types too, so on a load spike only an error-share jump may alarm.
+    quiet = pl.col("z_error_ratio").fill_null(0.0) if cfg.gate_on_error_share else pl.col("z_max")
+    spike = (pl.col("z_log_total").fill_null(0.0) > cfg.spike_volume_z) & (quiet < cfg.z_soft)
     w = w.with_columns((spike if gate else pl.lit(False)).alias("is_load_spike"))
     w = w.with_columns(((pl.col("z_max") >= z_hard) & ~pl.col("is_load_spike")).alias("flag"))
     # "serious" = the error share itself jumped; any other flag is only worth watching.

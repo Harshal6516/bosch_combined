@@ -10,6 +10,11 @@ class Config:
     z_hard: float = 4.0
     z_soft: float = 2.5
     spike_volume_z: float = 3.0
+    # Load-spike gate. False (default, as in a2-0.4): a volume spike is suppressed only when z_max < z_soft, which can
+    # never reach z_hard, so it changes no alarm. True: on a volume spike only an error-SHARE jump may alarm
+    # (new/rare message types rise with traffic). Full BGL test period: precision 46% -> 69%, alerts/day 86 -> 54,
+    # but early warnings 17.7% -> 11.6% of failures (see analysis/load_spike.py).
+    gate_on_error_share: bool = False
     rare_min_train_count: int = 5      # seen fewer times than this in training = rare
     merge_gap_min: int = 10
     cooldown_min: int = 60             # after an alert, stay quiet on that rack (chosen on validation)

@@ -27,8 +27,8 @@ def flat(n=500, **at_spike) -> pl.DataFrame:
     return pl.DataFrame({"ts": [T0 + timedelta(minutes=5 * i) for i in range(n)], "rack": ["R01"] * n, **cols})
 
 
-def detect(windows):
-    cfg = Config()
+def detect(windows, cfg=None):
+    cfg = cfg or Config()
     w, _ = prepare(windows, cfg)
     w = robust_z(w.with_columns(pl.lit(0, dtype=pl.Int64).alias("rare_templates")), cfg)
     scored = fuse(w, cfg.z_hard, cfg)
@@ -44,6 +44,23 @@ def test_load_spike_is_suppressed():
     scored, ev = detect(flat(total=250, errors=5, unique_templates=16))
     assert ev.height == 0
     assert scored["is_load_spike"].sum() == 1
+
+
+def test_load_spike_with_new_message_types():
+    """More traffic brings new message types too. Default gate: still a 'watch' alarm. Error-share gate: quiet."""
+    spike = flat(total=250, errors=5, unique_templates=16, new_templates=6)
+    _, ev = detect(spike)
+    assert ev.height == 1 and ev["level"][0] == "watch"
+    scored, ev = detect(spike, Config(gate_on_error_share=True))
+    assert scored["is_load_spike"].sum() == 1 and ev.height == 0
+
+
+def test_error_share_jump_during_load_spike_still_alarms():
+    """Neither gate may hide a real fault that arrives together with more traffic."""
+    for cfg in (Config(), Config(gate_on_error_share=True)):
+        scored, ev = detect(flat(total=250, errors=125), cfg)
+        assert scored["is_load_spike"].sum() == 0
+        assert ev.height == 1 and ev["level"][0] == "serious"
 
 
 def test_repeat_alerts_on_one_rack_are_held_back():
