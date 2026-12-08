@@ -8,7 +8,7 @@ import coverage as C  # noqa: E402
 r = C.build()
 assert len(r["scenarios"]) == 5
 for s in r["scenarios"]:
-    assert s["status"] in ("covered", "partial", "not scored") and any(c.isdigit() for c in s["number"]), s
+    assert s["status"] in ("covered", "partial", "not scored", "not available") and any(c.isdigit() for c in s["number"]), s
     assert s["section"] in ("anomalies", "risk", "incidents", "end-to-end"), s
 real = [d for d in r["datasets"] if d["name"] != "Lab"]
 assert {d["name"] for d in real} == {"BGL", "HDFS", "OpenStack"}

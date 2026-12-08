@@ -20,6 +20,7 @@ from langgraph.graph import END, START, StateGraph
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import correlation as C  # noqa: E402
 import log_agent as L  # noqa: E402
+import preflight  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "outputs"
@@ -148,8 +149,8 @@ def count_lab():
 
 
 def count_actions():
-    items = [x for d in ("BGL", "OpenStack", "Lab") for x in load(f"risk/{d}.json")["forecasts"]]
-    items += [x for d in ("BGL", "OpenStack", "HDFS") for x in load(f"incidents_corr/{d}.json")]
+    items = [x for d in ("BGL", "OpenStack", "Lab") if (OUT / f"risk/{d}.json").exists() for x in load(f"risk/{d}.json")["forecasts"]]
+    items += [x for d in ("BGL", "OpenStack", "HDFS") if (OUT / f"incidents_corr/{d}.json").exists() for x in load(f"incidents_corr/{d}.json")]
     return f"{sum(len(x['actions']) for x in items)} actions with reasons"
 
 
@@ -195,6 +196,8 @@ def kafka_up():
 
 def skip_reason(agent, argv):
     """decisions the workflow takes before a step; None = run it."""
+    if lacking := preflight.missing(agent):
+        return "; ".join(lacking[:2]) + (f" (and {len(lacking) - 2} more)" if len(lacking) > 2 else "")
     if agent == "End-to-end trace" and not any(f["happened"] for f in load("risk/BGL.json")["forecasts"]):
         return "no forecast came true, nothing to trace"
     if agent == "Pipeline publish":
@@ -266,9 +269,14 @@ def build_graph(steps, argv, run=run_agent, save=True):
 
 
 def main(argv):
+    if problems := preflight.report():
+        print("Some inputs are missing; the steps that need them will be skipped:")
+        print("\n".join(f"  - {p}" for p in problems))
     steps = STEPS + [("Pipeline publish", "Kafka -> Elasticsearch", "pipeline", ["pipeline/indexer.py"], lambda: "results indexed")]
     done = build_graph(steps, argv).invoke({"done": []})["done"]
-    return 0 if all(s["ok"] for s in done) else 1
+    # skipping the publish step is a choice; skipping an agent for lack of data is not a clean run
+    lacking = [s["agent"] for s in done if s["skipped"] and preflight.missing(s["agent"])]
+    return 0 if all(s["ok"] for s in done) and not lacking else 1
 
 
 if __name__ == "__main__":

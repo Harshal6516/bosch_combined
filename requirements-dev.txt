@@ -1,0 +1,5 @@
+-r requirements-app.txt
+# tests, parser plots, slide deck
+pytest==9.2.0
+matplotlib==3.11.2
+python-pptx==1.0.2
