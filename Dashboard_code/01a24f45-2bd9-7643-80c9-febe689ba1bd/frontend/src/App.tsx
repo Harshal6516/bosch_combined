@@ -23,7 +23,7 @@ import {
   XAxis,
   YAxis
 } from "recharts";
-import { AnomalyDetection, EndToEnd, ServiceHealth, AskLogs, Evaluator, Incidents, PipelineStatus, RiskForecast, ServerTrends, TeamModels } from "./components/Analysis";
+import { AnomalyDetection, EndToEnd, ServiceHealth, AskLogs, Evaluator, Incidents, PipelineStatus, RiskForecast, ServerTrends, TeamModels, RunRecord } from "./components/Analysis";
 import { Brand } from "./components/Brand";
 import {
   type ArchitectureTier,
@@ -197,6 +197,7 @@ function DashboardView({ dashboard }: { dashboard: MilestoneDashboard }) {
       <div id="evaluator"><Evaluator dataset={dashboard.dataset.id} /></div>
       <AskLogs dataset={dashboard.dataset.id} />
       <TeamModels />
+      <RunRecord />
     </div>
   );
 }

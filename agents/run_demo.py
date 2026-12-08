@@ -170,6 +170,11 @@ def count_story():
     return f"{s['server']}: " + ("failure came true" if s["outcome"]["failed"] else "no failure followed")
 
 
+def count_record():
+    m = load("manifest.json")
+    return f"{len(m['cards'])} model cards at commit {m['commit']}"
+
+
 # (agent, what it does, section of the dashboard, script and arguments, how to count its output)
 STEPS = [
     ("Log Analysis Agent", "reads raw logs, flags anomalies", "anomalies", ["agents/log_agent.py"], count_logs),
@@ -183,6 +188,7 @@ STEPS = [
     ("Grader", "checks scores, human verdicts and drift", "evaluator", ["agents/grader.py"], count_grader),
     ("Brief coverage", "matches results to the assignment", "evaluator", ["agents/coverage.py"], count_coverage),
     ("End-to-end trace", "follows one real case through all agents", "end-to-end", ["agents/run_demo.py", "--story"], count_story),
+    ("Run record", "writes down which code and data made these numbers", "evaluator", ["agents/manifest.py"], count_record),
 ]
 
 

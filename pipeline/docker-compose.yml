@@ -20,6 +20,12 @@ services:
       KAFKA_LOG_RETENTION_HOURS: 72
       # retention must count from ARRIVAL: Vector stamps messages with the log time (years old) and Kafka would delete them
       KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: LogAppendTime
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
     restart: unless-stopped
@@ -32,11 +38,24 @@ services:
       ES_JAVA_OPTS: -Xms2g -Xmx2g
       cluster.routing.allocation.disk.threshold_enabled: "false"
     volumes: ["esdata:/usr/share/elasticsearch/data"]
+    mem_limit: 4g
+    healthcheck:                                      # answering "log in first" means it is up; no password in this file
+      test: ["CMD-SHELL", "curl -s http://localhost:9200 | grep -q 'missing authentication'"]
+      interval: 15s
+      timeout: 10s
+      retries: 30
   kibana:
     image: docker.elastic.co/kibana/kibana:8.17.0
     restart: unless-stopped
     ports: ["127.0.0.1:5601:5601"]
-    depends_on: [elasticsearch]
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status > /dev/null"]
+      interval: 20s
+      timeout: 10s
+      retries: 30
     environment:
       ELASTICSEARCH_HOSTS: http://elasticsearch:9200
       ELASTICSEARCH_USERNAME: kibana_system
@@ -45,7 +64,9 @@ services:
   vector:
     image: timberio/vector:0.45.0-debian
     ports: ["127.0.0.1:8686:8686"]
-    depends_on: [kafka]
+    depends_on:
+      kafka: {condition: service_healthy}
+    mem_limit: 512m
     volumes:
       - ./vector.yaml:/etc/vector/vector.yaml:ro
       - ./emit.sh:/etc/vector/emit.sh:ro
@@ -55,6 +76,12 @@ services:
     build: {context: .., dockerfile: Dockerfile}
     restart: unless-stopped
     ports: ["127.0.0.1:8000:8000"]
+    mem_limit: 3g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
     environment:                          # only what the API needs; the .env file itself never enters the image
       ELASTIC_URL: http://elasticsearch:9200
       KAFKA_BROKERS: kafka:29092
@@ -63,6 +90,7 @@ services:
       LOGPULSE_READER_PASSWORD: ${LOGPULSE_READER_PASSWORD:-}
       LLM_CHAIN: ollama                   # local model only; nothing leaves this machine
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b-instruct}
+      LOGPULSE_DASHBOARD_PASSWORD: ${LOGPULSE_DASHBOARD_PASSWORD:-}   # empty = no password
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - ../data:/app/data:ro

@@ -3,6 +3,7 @@
 Checks per question: type, dataset, simple wording, every cited file:line really holds the quoted text (checked against the
 raw log files), no number or name in the short answer that is absent from its facts, plus question-specific expectations.
 """
+import base64
 import json
 import os
 import re
@@ -63,8 +64,11 @@ CASES = [
 
 
 def ask(q, ds):
-    req = urllib.request.Request(os.environ.get("LOGPULSE_API", "http://127.0.0.1:8000") + "/api/ask", json.dumps({"question": q, "dataset": ds}).encode(),
-                                 {"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    if password := os.environ.get("LOGPULSE_DASHBOARD_PASSWORD"):
+        headers["Authorization"] = "Basic " + base64.b64encode(f"test:{password}".encode()).decode()
+    req = urllib.request.Request(os.environ.get("LOGPULSE_API", "http://127.0.0.1:8000") + "/api/ask",
+                                 json.dumps({"question": q, "dataset": ds}).encode(), headers)
     with urllib.request.urlopen(req, timeout=180) as r:
         return json.load(r)
 

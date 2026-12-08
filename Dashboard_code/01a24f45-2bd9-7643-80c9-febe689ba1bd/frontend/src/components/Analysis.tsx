@@ -740,6 +740,17 @@ export function Incidents({ dataset }: { dataset: DatasetId }) {
   );
 }
 
+export function RunRecord() {
+  const m = useApi<{ at: string; commit: string | null; uncommitted_changes: boolean; data: Record<string, { sha256: string }> }>("/api/manifest");
+  if (!m) return null;
+  return (
+    <footer className="text-xs text-[var(--muted)]">
+      Numbers produced {m.at} by code at commit <code>{m.commit ?? "unknown"}</code>{m.uncommitted_changes ? " with uncommitted changes" : ""}, from {Object.keys(m.data).length} data files
+      ({Object.entries(m.data).slice(0, 1).map(([k, v]) => `${k.split("/").pop()} ${v.sha256.slice(0, 10)}`).join("")} …). Full record: outputs/manifest.json.
+    </footer>
+  );
+}
+
 export function TeamModels() {
   const models = useApi<Model[]>("/api/models");
   const lines = useApi<(Cite & { confirmed_by_label: boolean })[]>("/api/bgl_lines");

@@ -1,0 +1,47 @@
+name: checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+# Only what runs without the large public datasets, trained models or running services.
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m compileall -q agents app evaluation analysis pipeline scripts training lab tests make_slides.py
+      - run: python tests/test_offline.py
+      - run: python tests/test_detector.py
+      - run: python tests/test_llm_client.py
+      - run: python -m pytest -q tests          # parser tests; those needing the full BGL file skip
+        working-directory: agents/log_analyst
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Dashboard_code/01a24f45-2bd9-7643-80c9-febe689ba1bd/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run build
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f pipeline/docker-compose.yml config -q
+        env:
+          ELASTIC_PASSWORD: placeholder
+          KIBANA_PASSWORD: placeholder

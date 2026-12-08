@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -37,6 +38,46 @@ ELASTIC = os.environ.get("ELASTIC_URL", "http://127.0.0.1:9200")
 KAFKA = os.environ.get("KAFKA_BROKERS", "127.0.0.1:9092")
 VECTOR = os.environ.get("VECTOR_HOST", "127.0.0.1")
 DIST = os.environ.get("DASHBOARD_DIST") or next((str(p) for p in (ROOT / "Dashboard_code").glob("*/frontend/dist")), None)   # built dashboard
+
+
+AUDIT = OUT / "audit.jsonl"
+
+
+def user_of(request):
+    """-> (user name, password) from a Basic header, or (None, None)."""
+    header = request.headers.get("authorization", "")
+    if not header.startswith("Basic "):
+        return None, None
+    try:
+        name, _, password = base64.b64decode(header[6:], validate=True).decode().partition(":")
+    except (ValueError, UnicodeDecodeError):
+        return None, None
+    return name, password
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    """optional: set LOGPULSE_DASHBOARD_PASSWORD to protect everything except /healthz. There is no TLS here, so this
+    keeps a shared laptop honest; it does not make the app safe to expose to a network."""
+    wanted = os.environ.get("LOGPULSE_DASHBOARD_PASSWORD", "")
+    if wanted and request.url.path != "/healthz":
+        _, given = user_of(request)
+        if given is None or not secrets.compare_digest(given.encode(), wanted.encode()):
+            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="LogPulse"'})
+    return await call_next(request)
+
+
+def audit(request, action, text):
+    """one line per human action: who (if a password is in use), what, when."""
+    AUDIT.parent.mkdir(exist_ok=True)
+    with open(AUDIT, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(dict(at=time.strftime("%Y-%m-%d %H:%M:%S"), user=user_of(request)[0] or "anonymous",
+                                 action=action, text=str(text)[:200])) + "\n")
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
 
 
 def os_call(path, body=None):
@@ -230,6 +271,15 @@ def precursors():
     return r
 
 
+@app.get("/api/manifest")
+def manifest():
+    """which run, code and data produced the numbers (agents/manifest.py)."""
+    m = _metrics(OUT / "manifest.json")
+    if not m:
+        raise HTTPException(404, {"message": "run agents/manifest.py first"})
+    return {k: m[k] for k in ("at", "commit", "uncommitted_changes", "data", "cards")}
+
+
 @app.get("/api/openstack_timing")
 def openstack_timing():
     r = _metrics(OUT / "openstack_timing.json")
@@ -280,13 +330,14 @@ def feedback():
 
 
 @app.post("/api/feedback")
-def give_feedback(v: Verdict):
+def give_feedback(v: Verdict, request: Request):
     """a person's verdict on one forecast. Recorded for review; nothing is retrained from it."""
     if not any(f["server"] == v.server and f["at"] == v.at for f in _day2("risk", v.dataset)["forecasts"]):
         raise HTTPException(404, "no such forecast")
     FEEDBACK.parent.mkdir(exist_ok=True)
     with open(FEEDBACK, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(dict(v.model_dump(), given_at=time.strftime("%Y-%m-%d %H:%M:%S"))) + "\n")
+    audit(request, "review", f"{v.verdict}: {v.dataset} {v.server} {v.at}")
     return {"saved": True}
 
 
@@ -362,7 +413,8 @@ class Ask(BaseModel):
 
 
 @app.post("/api/ask")
-def ask(a: Ask):
+def ask(a: Ask, request: Request):
+    audit(request, "question", a.question)
     return rag.answer(a.question, a.dataset, os_call, frame, summary_of, llm)
 
 
