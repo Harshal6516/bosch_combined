@@ -4,7 +4,7 @@ BGL (real): unit = midplane x hour, all 4.7M lines. Target = an alert burst (>= 
 Synthetic: unit = service x minute. Target = that service enters failure within the next 15 minutes.
 Features use only what is visible at that moment (log levels, templates, metrics). BGL alert labels are used ONLY as the target.
 Logistic regression on purpose: every feature's push on the score is weight x value, so each forecast explains itself.
-OpenStack / HDFS have too few failures to learn or score from: shown as trend-based risk, marked "not validated".
+OpenStack: boot-step watchdog, scored on 4 injected failures. HDFS has no usable failures here: trend rule, "not validated".
 """
 import json
 import re
@@ -292,6 +292,33 @@ def run_synth():
                 note="SYNTHETIC CPU/memory/latency/error data with scripted failures; trained and tested on different random seeds.")
 
 
+# ---------------------------------------------------------------- OpenStack boot-step watchdog
+def run_openstack():
+    """alert while a VM is still booting: the 'VM Started' event is overdue (agents/openstack_timing)."""
+    p = ROOT / "outputs" / "openstack_timing.json"
+    if not p.exists():
+        return run_trend("OpenStack")
+    r = json.load(open(p, encoding="utf-8"))
+    forecasts = []
+    for a in r["alerts"]:
+        why = [dict(feature="boot step", text=f"'VM Started' had not appeared {r['limit_s']} s after 'Creating image' "
+                                              f"(healthy median {r['healthy_median_s']} s)", push=None)]
+        if a["followed_by"]:
+            why.append(dict(feature="burst", text=f"another VM on this host booted slowly {a['next_after_s']} s later", push=None))
+        forecasts.append(dict(server="nova-compute", at=a["at"], probability=None, tier="High", why=why, evidence=a["lines"],
+                              time_to_threshold=None, horizon=f"VM {a['instance_id'][:8]} boot", happened=a["labelled"],
+                              happened_after_seconds=round(a["lead_vs_boot_s"]) if a["labelled"] else None,
+                              what_happened="one of the injected failures" if a["labelled"] else None,
+                              actions=R.recommend(a["lines"], driver="slow boot", category="slow boot", level="High",
+                                                  basis="boot-step limit learned on healthy runs")))
+    hits = [a for a in r["alerts"] if a["labelled"]]
+    metrics = dict(unit="VM boot", target="injected failure", base_rate=None,
+                   model=dict(precision=round(len(hits) / max(len(r["alerts"]), 1), 3), recall=round(len(hits) / r["failures"], 3), pr_auc=None),
+                   lead_time=dict(failures=r["failures"], warned_before=len(hits),
+                                  median_seconds=round(float(np.median([a["lead_vs_boot_s"] for a in hits])), 1) if hits else None))
+    return dict(dataset="OpenStack", validated=True, forecasts=forecasts, metrics=metrics, note=r["note"])
+
+
 # ---------------------------------------------------------------- datasets too small to learn from
 def run_trend(name):
     s = json.load(open(ROOT / "outputs" / "log_agent" / f"{name}.json", encoding="utf-8"))
@@ -312,7 +339,7 @@ def run_trend(name):
 
 
 if __name__ == "__main__":
-    for res in [run_bgl(), run_synth(), run_trend("OpenStack"), run_trend("HDFS")]:
+    for res in [run_bgl(), run_synth(), run_openstack(), run_trend("HDFS")]:
         json.dump(res, open(OUT / f"{res['dataset']}.json", "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o))
         print(f"\n{res['dataset']}: {len(res['forecasts'])} forecasts, validated={res['validated']}")
         if res["metrics"]:

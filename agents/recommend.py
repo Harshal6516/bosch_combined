@@ -18,6 +18,7 @@ BY_CATEGORY = {
     "application configuration": [("fix config", "Fix the job's program or directory path before resubmitting", "The job can start")],
     "security (access control)": [("investigate", "Confirm the account should have this access; correct permissions or alert security", "Closes a misconfiguration or flags misuse")],
     "security (authentication)": [("investigate", "Review failed sign-ins by source and lock the source if hostile", "Limits password guessing")],
+    "slow boot": [("investigate", "Check the compute host's disk, image cache and hypervisor around that boot", "Finds what is slowing VM starts")],
     "state drift": [("investigate", "Compare the hypervisor's VM list with the database and clean up orphans", "Capacity figures become correct")],
 }
 BY_DRIVER = {
@@ -26,6 +27,7 @@ BY_DRIVER = {
     "cpu or memory": ("scale out", "Move load off this host or add capacity before it saturates", "Keeps response times from degrading"),
     "memory growth": ("restart service", "Restart the service in a controlled way before memory runs out, then find the leak", "Avoids an unplanned out-of-memory kill"),
     "response time": ("scale out", "Add API workers or shed load, and check the database connection pool", "Requests stop queueing"),
+    "slow boot": ("investigate", "Watch the next VM starts on this host for the same slow step", "A second slow boot is caught at once"),
     "error count": ("investigate", "Inspect this service's error messages and restart it if they keep climbing", "Stops the failure spreading to other services"),
 }
 

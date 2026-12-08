@@ -254,7 +254,21 @@ def bgl_signals(before=None):
     return team_signals_bgl(before) + rack_signals(before)
 
 
-TEAM = {"BGL": bgl_signals, "HDFS": team_signals_hdfs}
+def openstack_signals():
+    """the timing detector's boot-step alerts (outputs/openstack_timing.json). Its labels are not used here."""
+    p = ROOT / "outputs" / "openstack_timing.json"
+    if not p.exists():
+        return []
+    r = json.load(open(p, encoding="utf-8"))
+    return [dict(dataset="OpenStack", start=pd.Timestamp(a["at"]), end=pd.Timestamp(a["at"]), server="nova-compute",
+                 service="nova-compute", category="slow boot", entities={a["instance_id"]}, strength=float(min(a["observed_s"], 50)),
+                 severity="High" if a["followed_by"] else "Medium", lines=a["lines"],
+                 what=f"VM boot step took {a['observed_s']} s against a usual {r['healthy_median_s']} s",
+                 meaning="The compute host is slow to start a VM. The logs do not say why.", source="OpenStack timing")
+            for a in r["alerts"]]
+
+
+TEAM = {"BGL": bgl_signals, "HDFS": team_signals_hdfs, "OpenStack": openstack_signals}
 
 
 def correlate(signals, gap, dataset):

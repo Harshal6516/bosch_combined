@@ -487,7 +487,7 @@ export function RiskForecast({ dataset }: { dataset: DatasetId }) {
               <div className="mt-1 text-xs text-[var(--muted)]">
                 Unseen-data score: precision {Math.round(m.model.precision * 100)}%, recall {Math.round(m.model.recall * 100)}%{m.base_rate != null ? ` (failures are ${(m.base_rate * 100).toFixed(2)}% of cases)` : ""}.
                 Warned before {m.lead_time.warned_before} of {m.lead_time.bursts_started ?? m.lead_time.failures} failures
-                {m.lead_time.median_hours ? `, typically ${m.lead_time.median_hours} h ahead` : ""}{m.lead_time.median_minutes ? `, typically ${m.lead_time.median_minutes} min ahead` : ""}.
+                {m.lead_time.median_hours ? `, typically ${m.lead_time.median_hours} h ahead` : ""}{m.lead_time.median_minutes ? `, typically ${m.lead_time.median_minutes} min ahead` : ""}{m.lead_time.median_seconds && !m.lead_time.median_minutes ? `, typically ${m.lead_time.median_seconds} s before the boot finished` : ""}.
                 {m.came_true_by_tier ? ` Came true: High ${m.came_true_by_tier.High}, Medium ${m.came_true_by_tier.Medium}.` : ""}
                 {m.lead_time.warned_while_quiet === 0 ? " It never warned while a server was still silent." : ""}
               </div>

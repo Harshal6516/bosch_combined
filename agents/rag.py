@@ -17,7 +17,7 @@ OUT = Path(__file__).resolve().parents[1] / "outputs"
 BAD = ["ERROR", "FATAL", "WARN"]
 LOG_WORDS = re.compile(r"error|warn|fail|log|spike|anomal|incident|servic|server|node|kernel|block|nova|hdfs|bgl|openstack|datanode|"
                        r"happen|wrong|issue|problem|crash|cpu|memory|latency|response time|slow|recurr|similar|should i|fix|image|disk|"
-                       r"predict|forecast|at risk|risk|fail next|about to", re.I)
+                       r"predict|forecast|at risk|risk|fail next|about to|action|broke|root cause|first", re.I)
 METRICS = re.compile(r"\bcpu\b|memory (usage|use|high|consumption)|high memory|latency|response time|throughput|disk (usage|space used)|\bslow\b", re.I)
 STOP = set("why did do does the a an of in on is are was were happen happened show me find which what how many caused cause most "
            "yesterday today latest explain with cited log logs lines line and or to for from anomaly anomalies similar incidents "
@@ -40,8 +40,9 @@ def intent_of(q):
         return "overview"
     if not LOG_WORDS.search(q):
         return "offtopic"
-    for name, rx in (("forecast", r"predict|forecast|at risk|\brisk\b|fail next|will .*fail|about to"), ("metrics", METRICS), ("similar", r"similar|happened before|seen before|like this|again before"),
-                     ("todo", r"what should|what do i do|how (to|do i|can i) fix|next step|recommend|what to do"),
+    for name, rx in (("first", r"(fail\w*|broke|went wrong|started)\s+first|first (failure|to fail)|root cause"),
+                     ("forecast", r"predict|forecast|at risk|\brisk(y|iest)?\b|fail next|will .*fail|about to"), ("metrics", METRICS), ("similar", r"similar|happened before|seen before|like this|again before"),
+                     ("todo", r"what should|what do i do|how (to|do i|can i) fix|next step|recommend|what to do|(what|which|next) action"),
                      ("count", r"how many|which (service|server|node|component)|count"),
                      ("recurring", r"recurr|repeated|common|frequent|keep happening|\blist\b|show .*(failure|error|warning)"), ("count", r"\bmost\b|\btop\b"),
                      ("why", r"why|explain|what happened|cause|reason|spike|anomal|wrong|issue|problem")):
@@ -201,6 +202,10 @@ def facts_for(q, selected, es, frame, summary):
     if kind == "offtopic":
         return dict(base, source="not searched", answer="I can only answer questions about these logs.",
                     parts=parts(("Try asking", "Why did error spikes happen? Which services caused most warnings? What should I do?")))
+    if kind == "first":
+        return first_failed(ds, base)
+    if kind == "metrics" and ds == "OpenStack" and (OUT / "openstack_timing.json").exists():
+        return host_metrics(base)
     if kind == "metrics":
         inc = json.load(open(OUT / "incidents.json")) if (OUT / "incidents.json").exists() else []
         rows = "; ".join(f"{i['id']} on {i['root_cause']}: {i['scenario'].replace('_', ' ')}" for i in inc if i.get("root_cause"))
@@ -228,6 +233,35 @@ def facts_for(q, selected, es, frame, summary):
         if note:
             res["parts"].insert(0, dict(title="Which day", text=note))
     return res
+
+
+def first_failed(ds, base):
+    """the top-ranked incident, from its earliest strong signal."""
+    p = OUT / "incidents_corr" / f"{ds}.json"
+    inc = json.load(open(p, encoding="utf-8")) if p.exists() else []
+    if not inc:
+        return dict(base, source="Correlation Agent", answer=f"No incident has been grouped for {ds}.", parts=[])
+    i = inc[0]
+    then = ", ".join(f"{c['server']} (+{c['after_minutes']} min)" for c in i["chain"][1:5])
+    return dict(base, source=f"Correlation Agent, incident {i['id']}", citations=i["evidence"][:4],
+                answer=f"In the top incident, {i['root_cause']} showed up first, around {i['start'][:16]}.",
+                parts=parts(("What happened", i["summary"]), ("Then", then), ("What it could mean", i["meaning"]),
+                            ("How sure we are", i["root_cause_note"] + "."),
+                            ("What to do", " ".join(a["action"] + "." for a in i["actions"]))))
+
+
+def host_metrics(base):
+    """CPU, memory and response time as OpenStack itself logs them."""
+    r = json.load(open(OUT / "openstack_timing.json", encoding="utf-8"))
+    h = r["host"]
+    return dict(base, source="OpenStack timing agent: readings taken from the log messages",
+                answer=f"CPU and memory are not high here. What is slow is the VM boot step, up to "
+                       f"{max(a['observed_s'] for a in r['alerts'])} s against a usual {r['healthy_median_s']} s.",
+                citations=max(r["alerts"], key=lambda a: a["observed_s"])["lines"][:3],
+                parts=parts(("CPU", f"At most {h['vcpu_failure_max']}% of virtual CPUs in the failure run, {h['vcpu_healthy_max']}% when healthy."),
+                            ("Memory", f"At most {h['ram_failure_max']}% of RAM in the failure run, {h['ram_healthy_max']}% when healthy."),
+                            ("Response time", f"95% of API calls finished within {h['api_p95_failure_s']} s, {h['api_p95_healthy_s']} s when healthy."),
+                            ("Real CPU and memory faults", "See the Risk Forecast 'Live lab' for leaks and CPU overload we triggered on purpose.")))
 
 
 def overview(base, summary):
