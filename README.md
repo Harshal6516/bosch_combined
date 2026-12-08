@@ -26,8 +26,11 @@ own toy service in containers, with faults triggered on purpose, and labelled as
 - `pipeline/`: Vector, Kafka, Elasticsearch and Kibana (`docker-compose.yml`), indexer, setup scripts
 - `app/api.py`: backend. `Dashboard_code/*/frontend`: React dashboard
 - `lab/`: a small service run in limited containers to record real CPU and memory readings
-- `tests/`: run each file with `python tests/<name>.py` (`test_rag.py` needs the API; set `LOGPULSE_API` if it is not on port
-  8000). Parser tests: `cd agents/log_analyst && python -m pytest tests`
+- `tests/`: run each file with `python tests/<name>.py`. `test_offline.py`, `test_detector.py`, `test_llm_client.py` and the
+  parser tests (`cd agents/log_analyst && python -m pytest tests`) need no data and run in CI. Most others need
+  `outputs/`; `test_rag.py` needs the running API (`LOGPULSE_API` if it is not on port 8000)
+- `scripts/`: fetch the data, check the running stack
+- `docs/PRODUCTION_GAPS.md`: what is deliberately not built
 
 ## Not in this repository
 Datasets, model outputs, trained models and the `.env` file. A fresh clone shows nothing until you add the data and run
@@ -39,20 +42,16 @@ the steps below.
 - Nothing touches shared infrastructure: every port binds to 127.0.0.1.
 
 ## Setup
-Needs Python 3.12, Node 22, Docker Desktop, and (optional) Ollama with `qwen2.5:7b-instruct`.
+Needs Python 3.12, Node 22, Docker Desktop, git, and (optional) Ollama with `qwen2.5:7b-instruct`.
 
-    pip install -r requirements-app.txt pytest matplotlib python-pptx
-    pip install torch                        # only to train the sequence models
-    cd Dashboard_code/*/frontend && npm ci && cd ../../..
+    pip install -r requirements-dev.txt          # pinned: app, tests and slide deck
+    python scripts/fetch_data.py                 # public datasets; safe to run again
+    cd Dashboard_code/*/frontend && npm ci && npm run build && cd ../../..
+    python agents/preflight.py                   # lists anything still missing, and how to get it
+    pip install torch                            # only to train the sequence models
 
-Data (run from the repository root):
-
-    git clone https://github.com/logpai/loghub.git
-    git clone https://github.com/ait-aecid/anomaly-detection-log-datasets.git
-    bash Dashboard_code/*/scripts/fetch_datasets.sh
-
-Download the full `BGL` and `OpenStack` archives linked from the LogHub README and unpack them to
-`data/raw/bgl/BGL.log` and `data/raw/openstack/openstack_{normal1,normal2,abnormal}.log`.
+Two inputs cannot be downloaded: the lab recordings (made on your machine, step 3 below) and the team-model results
+(`training/`). Without them the workflow skips what needs them and says so.
 
 Create `.env` in the root (never commit it):
 
@@ -65,7 +64,7 @@ Create `.env` in the root (never commit it):
     LOGPULSE_READER_PASSWORD=
 
 ## Run
-1. Train the models (`training/README.md`); their results go to `outputs/`.
+1. Train the team models (`training/README.md`); their results go to `outputs/`.
 2. Pipeline:
 
         cd pipeline
@@ -85,4 +84,10 @@ Create `.env` in the root (never commit it):
 5. Dashboard and API: `cd pipeline && docker compose --env-file ../.env up -d app`, then open http://127.0.0.1:8000
 6. Live agents over Kafka: `python agents/live.py memory_leak`
 
-Everything binds to localhost. TLS is off and there is no login on the dashboard: do not expose it to a network.
+After a restart: `python scripts/check_stack.py`.
+
+Everything binds to localhost. TLS is off. A dashboard password is optional (`LOGPULSE_DASHBOARD_PASSWORD` in `.env`);
+without TLS it is not enough to expose the app to a network. See `docs/PRODUCTION_GAPS.md`.
+
+Each workflow run writes `outputs/manifest.json` (code commit, data and model file hashes, settings),
+`outputs/model_cards.md` and a line in `outputs/runs.jsonl`.

@@ -7,6 +7,7 @@ screen.
     cd pipeline
     docker compose --env-file ../.env up -d
     cd .. && python agents/run_demo.py --publish      # do this before the talk, not during it
+    python scripts/check_stack.py                     # everything answering?
 
 Dashboard: http://127.0.0.1:8000 . Kibana: http://127.0.0.1:5601 .
 
@@ -28,7 +29,8 @@ any new run.
 
 ## Limits to say out loud
 - The real BGL forecast model is weak. Its precision is shown on the Risk Forecast card.
-- The OpenStack result rests on very few failures, and its gate sizes were set by hand.
+- The OpenStack result is a demo result on very few failures (read the 95% interval off the panel), and its gate sizes
+  were set by hand.
 - The BGL, HDFS and OpenStack logs have no root-cause labels, so root-cause candidates are not scored.
 - CPU and memory early warning is measured only on the lab service.
 - Everything is replayed history on one laptop, not a live production system.
